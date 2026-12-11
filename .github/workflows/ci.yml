@@ -16,6 +16,10 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Encoding pruefen (UTF-8 ohne BOM)
+        shell: pwsh
+        run: ./Scripts/Check-Encoding.ps1
+
       - name: Restore
         run: dotnet restore InvoiceSearch.slnx
 
