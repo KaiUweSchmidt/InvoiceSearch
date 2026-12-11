@@ -53,11 +53,13 @@ public class CachedDocumentTests
             InvoiceIssuer = "ACME GmbH",
             IsExcluded = true,
             ExportedDate = exported,
-            DocumentText = "Some text"
+            DocumentText = "Some text",
+            MatchedRule = "Telekom"
         };
 
         var result = doc.ToSearchResult();
 
+        Assert.Equal("Telekom", result.MatchedRule);
         Assert.Equal(1, result.AccountId);
         Assert.Equal(42u, result.Uid);
         Assert.Equal("sender@example.com", result.From);

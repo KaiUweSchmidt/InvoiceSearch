@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using InvoiceSearch.Models;
+using InvoiceSearch.Services;
 
 namespace InvoiceSearch;
 
@@ -49,7 +50,17 @@ public partial class ClassificationRuleDialog : Window
             return;
         }
 
-        var action = (ActionBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "Exclude";
+        if (!ClassificationRuleMatcher.TryValidatePattern(PatternBox.Text.Trim(), out var error))
+        {
+            MessageBox.Show(
+                $"Das Muster ist kein gültiger regulärer Ausdruck:\n{error}",
+                "Validierung",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        var action = (ActionBox.SelectedItem as ComboBoxItem)?.Tag as string ?? ClassificationRuleMatcher.ExcludeAction;
 
         ResultRule = new ClassificationRule
         {

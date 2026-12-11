@@ -70,6 +70,7 @@
                 </DataGridTextColumn>
                 <DataGridTextColumn Header="Rechnungsdatum" Binding="{Binding InvoiceDate}" Width="120"/>
                 <DataGridTextColumn Header="Rechnungsersteller" Binding="{Binding InvoiceIssuer}" Width="160"/>
+                <DataGridTextColumn Header="Regel" Binding="{Binding MatchedRule}" Width="120"/>
                 <DataGridTextColumn Header="Exportiert" Binding="{Binding ExportedDate, StringFormat='{}{0:dd.MM.yyyy HH:mm}'}" Width="140"/>
             </DataGrid.Columns>
         </DataGrid>

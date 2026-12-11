@@ -18,6 +18,7 @@ public sealed record CachedDocument
     public string? InvoiceIssuer { get; init; }
     public bool IsExcluded { get; init; }
     public DateTime? ExportedDate { get; init; }
+    public string? MatchedRule { get; init; }
 
     /// <summary>
     /// Converts this cached document to a display DTO for the DataGrid.
@@ -35,6 +36,7 @@ public sealed record CachedDocument
         InvoiceIssuer = InvoiceIssuer,
         IsExcluded = IsExcluded,
         ExportedDate = ExportedDate,
+        MatchedRule = MatchedRule,
         DocumentText = DocumentText
     };
 }
