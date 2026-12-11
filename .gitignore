@@ -1,2 +1,10 @@
 ﻿/InvoiceSearch/.vs
 /.vs
+
+bin/
+obj/
+*.user
+
+/worktrees/
+/out/
+/artifacts/
