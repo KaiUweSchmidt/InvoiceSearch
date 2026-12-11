@@ -260,5 +260,77 @@ public class DocumentCacheRepositoryTests : IDisposable
         Assert.Null(results[0].InvoiceAmount);
         Assert.Null(results[0].InvoiceDate);
         Assert.Null(results[0].InvoiceIssuer);
+        Assert.Null(results[0].MatchedRule);
+    }
+
+    [Fact]
+    public void WhenDocumentSavedWithMatchedRuleThenRuleIsReturned()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { MatchedRule = "Telekom" });
+
+        Assert.Equal("Telekom", _repo.GetAllCachedResults()[0].MatchedRule);
+    }
+
+    [Fact]
+    public void WhenUpdateClassificationCalledWithMatchedRuleThenRuleIsReplaced()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { MatchedRule = "Alt" });
+
+        _repo.UpdateClassification(1, 1, "invoice.pdf", 10m, "2024-01-01", "X", "Neu");
+        Assert.Equal("Neu", _repo.GetAllCachedResults()[0].MatchedRule);
+
+        _repo.UpdateClassification(1, 1, "invoice.pdf", 10m, "2024-01-01", "X", null);
+        Assert.Null(_repo.GetAllCachedResults()[0].MatchedRule);
+    }
+
+    [Fact]
+    public void WhenTableHasOldSchemaThenMatchedRuleColumnIsAddedAndRowsAreKept()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = """
+                CREATE TABLE CachedDocuments (
+                    AccountId INTEGER NOT NULL,
+                    Uid INTEGER NOT NULL,
+                    AttachmentName TEXT NOT NULL,
+                    DocumentText TEXT NOT NULL,
+                    AttachmentData BLOB NOT NULL DEFAULT X'',
+                    "From" TEXT NOT NULL DEFAULT '',
+                    ReceivedDate TEXT NOT NULL DEFAULT '',
+                    Subject TEXT NOT NULL DEFAULT '',
+                    InvoiceAmount REAL,
+                    InvoiceDate TEXT,
+                    InvoiceIssuer TEXT,
+                    IsExcluded INTEGER NOT NULL DEFAULT 0,
+                    ExportedDate TEXT,
+                    PRIMARY KEY (AccountId, Uid, AttachmentName)
+                );
+                INSERT INTO CachedDocuments (AccountId, Uid, AttachmentName, DocumentText, InvoiceIssuer)
+                VALUES (1, 7, 'alt.pdf', 'Alter Text', 'Alt GmbH');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using var repo = new DocumentCacheRepository(connection);
+        var results = repo.GetAllCachedResults();
+
+        Assert.Single(results);
+        Assert.Equal("Alt GmbH", results[0].InvoiceIssuer);
+        Assert.Null(results[0].MatchedRule);
+
+        repo.SaveCachedDocument(CreateDoc() with { MatchedRule = "Neu" });
+        Assert.Contains(repo.GetAllCachedResults(), r => r.MatchedRule == "Neu");
+    }
+
+    [Fact]
+    public void WhenRepositoryIsCreatedTwiceThenMigrationIsIdempotent()
+    {
+        using var second = new DocumentCacheRepository(_connection);
+
+        second.SaveCachedDocument(CreateDoc() with { MatchedRule = "Regel" });
+
+        Assert.Equal("Regel", _repo.GetAllCachedResults()[0].MatchedRule);
     }
 }

@@ -14,7 +14,17 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 - Lokale Klassifizierung über [Ollama](https://ollama.com/) mit dem Llama 3-Modell – keine Cloud-Anbindung nötig
 - Erkennung von Rechnungsbetrag, Rechnungsdatum und Rechnungsersteller
 - Umfangreiche Ausschlussliste (Gehaltsabrechnungen, Versicherungsbescheide, Angebote, Kontoauszüge u. v. m.)
-- Benutzerdefinierte Klassifikationsregeln zur Feinsteuerung der Erkennung
+- Benutzerdefinierte Klassifikationsregeln zur Feinsteuerung der Erkennung (siehe [Klassifikationsregeln](#klassifikationsregeln))
+
+### Klassifikationsregeln
+Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Aktion an. Sie werden fest vor dem KI-Modell angewendet, das Ergebnis hängt also nicht vom Modell ab:
+
+- **Muster:** Standard ist ein Textteil, Groß-/Kleinschreibung egal (`gehaltsabrechnung` trifft „Ihre Gehaltsabrechnung“). Ein Muster in Schrägstrichen ist ein regulärer Ausdruck, ebenfalls ohne Beachtung der Groß-/Kleinschreibung (`/RE-\d{4}-\d+/`). Ungültige Ausdrücke weist der Dialog beim Speichern zurück.
+- **Geprüft werden** Dokumenttext, Absender, Betreff und Anhangsname.
+- **Ausschließen:** Das Dokument gilt als keine Rechnung, das Modell wird gar nicht erst gefragt.
+- **Einschließen:** Das Dokument gilt als Rechnung; das Modell ermittelt nur noch Betrag, Datum und Aussteller.
+- **Vorrang:** Ausschließen geht vor Einschließen. Greift keine Regel, entscheidet das Modell wie bisher; die Regeln stehen dann zusätzlich als Hinweis im Prompt.
+- Welche Regel gegriffen hat, zeigt die Spalte *Regel* in der Übersicht. Bei *Neu klassifizieren* werden die aktuellen Regeln erneut angewendet.
 
 ### Dokumenten-Cache
 - Alle E-Mail-Anhänge werden lokal in einer SQLite-Datenbank zwischengespeichert
@@ -28,7 +38,7 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 - Export-Zeitstempel wird pro Dokument gespeichert und in der Übersicht angezeigt
 
 ### Verwaltung & Anzeige
-- DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Exportiert
+- DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Regel, Exportiert
 - Manuelles Ausschließen/Einschließen einzelner Dokumente (Mehrfachauswahl)
 - Filter: Ausgeschlossene und/oder bereits exportierte Dokumente ausblenden
 - Anhänge direkt aus der App heraus öffnen
@@ -91,6 +101,7 @@ InvoiceSearch/
 │   └── InvoiceSearchResult.cs     # Anzeige-DTO für das DataGrid
 ├── Services/                      # Geschäftslogik
 │   ├── AppSettingsService.cs      # App-Einstellungen (Ablageort)
+│   ├── ClassificationRuleMatcher.cs  # Feste Anwendung der Klassifikationsregeln
 │   ├── ClassificationService.cs   # Ollama-Kommunikation & Prompt-Aufbau
 │   ├── CredentialProtector.cs     # DPAPI-Verschlüsselung
 │   ├── ImapTestService.cs         # IMAP-Verbindungstest

@@ -111,13 +111,19 @@ public sealed class MailSearchService
                 var fileName = attachment.FileName ?? "unbekannt";
                 progress?.Report($"Analysiere Anhang \"{fileName}\" ({processed})...");
 
+                var fromAddress = summary.Envelope?.From?.Mailboxes.FirstOrDefault();
+                var from = fromAddress is not null
+                    ? (string.IsNullOrEmpty(fromAddress.Name) ? fromAddress.Address : $"{fromAddress.Name} <{fromAddress.Address}>")
+                    : string.Empty;
+
                 string documentText;
                 byte[] attachmentData;
                 InvoiceAnalysis? analysis;
                 try
                 {
                     (documentText, attachmentData, analysis) = await AnalyzeAttachmentAsync(
-                        inbox, summary.UniqueId, attachment, classifier, classificationRules, cancellationToken);
+                        inbox, summary.UniqueId, attachment, classifier, classificationRules,
+                        from, summary.Envelope?.Subject, attachment.FileName, cancellationToken);
                 }
                 catch (Exception)
                 {
@@ -126,11 +132,6 @@ public sealed class MailSearchService
 
                 if (analysis is not { IsInvoice: true })
                     continue;
-
-                var fromAddress = summary.Envelope?.From?.Mailboxes.FirstOrDefault();
-                var from = fromAddress is not null
-                    ? (string.IsNullOrEmpty(fromAddress.Name) ? fromAddress.Address : $"{fromAddress.Name} <{fromAddress.Address}>")
-                    : string.Empty;
 
                 yield return new CachedDocument
                 {
@@ -144,7 +145,8 @@ public sealed class MailSearchService
                     AttachmentName = fileName,
                     InvoiceAmount = analysis.Amount,
                     InvoiceDate = analysis.InvoiceDate,
-                    InvoiceIssuer = analysis.Issuer
+                    InvoiceIssuer = analysis.Issuer,
+                    MatchedRule = analysis.MatchedRule
                 };
             }
         }
@@ -175,6 +177,9 @@ public sealed class MailSearchService
         BodyPartBasic attachment,
         ClassificationService classifier,
         IReadOnlyList<ClassificationRule>? classificationRules,
+        string from,
+        string? subject,
+        string? attachmentName,
         CancellationToken cancellationToken)
     {
         var entity = await folder.GetBodyPartAsync(uid, attachment, cancellationToken);
@@ -200,7 +205,8 @@ public sealed class MailSearchService
         if (string.IsNullOrWhiteSpace(documentText))
             return (string.Empty, bytes, null);
 
-        var analysis = await classifier.AnalyzeDocumentTextAsync(documentText, classificationRules, cancellationToken);
+        var analysis = await classifier.AnalyzeDocumentAsync(
+            new ClassificationInput(documentText, from, subject, attachmentName), classificationRules, cancellationToken);
         return (documentText, bytes, analysis);
     }
 }

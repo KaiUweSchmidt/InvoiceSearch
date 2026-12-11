@@ -54,11 +54,32 @@ public sealed class DocumentCacheRepository : IDisposable
                 InvoiceIssuer TEXT,
                 IsExcluded INTEGER NOT NULL DEFAULT 0,
                 ExportedDate TEXT,
+                MatchedRule TEXT,
                 PRIMARY KEY (AccountId, Uid, AttachmentName),
                 FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
             )
             """;
         cmd.ExecuteNonQuery();
+
+        EnsureColumn("CachedDocuments", "MatchedRule", "TEXT");
+    }
+
+    /// <summary>
+    /// Adds a column to a table created by an older version, keeping existing rows.
+    /// </summary>
+    private void EnsureColumn(string table, string column, string definition)
+    {
+        using (var check = _connection.CreateCommand())
+        {
+            check.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = @column";
+            check.Parameters.AddWithValue("@column", column);
+            if ((long)check.ExecuteScalar()! > 0)
+                return;
+        }
+
+        using var alter = _connection.CreateCommand();
+        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition}";
+        alter.ExecuteNonQuery();
     }
 
     /// <summary>
@@ -72,16 +93,17 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.CommandText = """
             INSERT INTO CachedDocuments
                 (AccountId, Uid, AttachmentName, DocumentText, AttachmentData,
-                 "From", ReceivedDate, Subject, InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate)
+                 "From", ReceivedDate, Subject, InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule)
             VALUES
                 (@accountId, @uid, @attachmentName, @documentText, @attachmentData,
-                 @from, @receivedDate, @subject, @amount, @invoiceDate, @issuer, @isExcluded, @exportedDate)
+                 @from, @receivedDate, @subject, @amount, @invoiceDate, @issuer, @isExcluded, @exportedDate, @matchedRule)
             ON CONFLICT(AccountId, Uid, AttachmentName) DO UPDATE SET
                 DocumentText = @documentText,
                 AttachmentData = @attachmentData,
                 InvoiceAmount = @amount,
                 InvoiceDate = @invoiceDate,
-                InvoiceIssuer = @issuer
+                InvoiceIssuer = @issuer,
+                MatchedRule = @matchedRule
             """;
         cmd.Parameters.AddWithValue("@accountId", doc.AccountId);
         cmd.Parameters.AddWithValue("@uid", (long)doc.Uid);
@@ -96,6 +118,7 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.Parameters.AddWithValue("@issuer", doc.InvoiceIssuer ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@isExcluded", doc.IsExcluded ? 1 : 0);
         cmd.Parameters.AddWithValue("@exportedDate", doc.ExportedDate.HasValue ? doc.ExportedDate.Value.ToString("o") : DBNull.Value);
+        cmd.Parameters.AddWithValue("@matchedRule", doc.MatchedRule ?? (object)DBNull.Value);
         cmd.ExecuteNonQuery();
     }
 
@@ -107,7 +130,7 @@ public sealed class DocumentCacheRepository : IDisposable
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             SELECT AccountId, Uid, "From", ReceivedDate, Subject, AttachmentName,
-                   InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate
+                   InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule
             FROM CachedDocuments
             ORDER BY ReceivedDate DESC
             """;
@@ -128,7 +151,8 @@ public sealed class DocumentCacheRepository : IDisposable
                 InvoiceDate = reader.IsDBNull(7) ? null : reader.GetString(7),
                 InvoiceIssuer = reader.IsDBNull(8) ? null : reader.GetString(8),
                 IsExcluded = reader.GetInt32(9) != 0,
-                ExportedDate = reader.IsDBNull(10) ? null : DateTime.TryParse(reader.GetString(10), out var ed) ? ed : null
+                ExportedDate = reader.IsDBNull(10) ? null : DateTime.TryParse(reader.GetString(10), out var ed) ? ed : null,
+                MatchedRule = reader.IsDBNull(11) ? null : reader.GetString(11)
             });
         }
 
@@ -171,12 +195,12 @@ public sealed class DocumentCacheRepository : IDisposable
     /// Updates classification fields after reclassification.
     /// </summary>
     public void UpdateClassification(int accountId, uint uid, string attachmentName,
-        decimal? amount, string? invoiceDate, string? issuer)
+        decimal? amount, string? invoiceDate, string? issuer, string? matchedRule = null)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             UPDATE CachedDocuments
-            SET InvoiceAmount = @amount, InvoiceDate = @invoiceDate, InvoiceIssuer = @issuer
+            SET InvoiceAmount = @amount, InvoiceDate = @invoiceDate, InvoiceIssuer = @issuer, MatchedRule = @matchedRule
             WHERE AccountId = @accountId AND Uid = @uid AND AttachmentName = @attachmentName
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
@@ -185,6 +209,7 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.Parameters.AddWithValue("@amount", amount.HasValue ? amount.Value : DBNull.Value);
         cmd.Parameters.AddWithValue("@invoiceDate", invoiceDate ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@issuer", issuer ?? (object)DBNull.Value);
+        cmd.Parameters.AddWithValue("@matchedRule", matchedRule ?? (object)DBNull.Value);
         cmd.ExecuteNonQuery();
     }
 
