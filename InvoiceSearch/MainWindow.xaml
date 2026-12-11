@@ -65,6 +65,7 @@
             <DataGrid.Columns>
                 <DataGridCheckBoxColumn x:Name="InvoiceColumn" Header="Rechnung" Binding="{Binding IsInvoice}"
                                         Width="70" Visibility="Collapsed"/>
+                <DataGridTextColumn Header="Ordner" Binding="{Binding Folder}" Width="100"/>
                 <DataGridTextColumn Header="Von" Binding="{Binding From}" Width="180"/>
                 <DataGridTextColumn Header="Eingangsdatum" Binding="{Binding ReceivedDate, StringFormat='{}{0:dd.MM.yyyy HH:mm}'}" Width="140"/>
                 <DataGridTextColumn Header="Betreff" Binding="{Binding Subject}" Width="*"/>

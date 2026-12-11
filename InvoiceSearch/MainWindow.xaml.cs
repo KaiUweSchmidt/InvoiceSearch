@@ -7,6 +7,7 @@ using System.Windows.Data;
 using InvoiceSearch.Data;
 using InvoiceSearch.Models;
 using InvoiceSearch.Services;
+using MailKit;
 
 namespace InvoiceSearch;
 
@@ -83,7 +84,7 @@ public partial class MainWindow : Window
         for (var i = 0; i < _results.Count; i++)
         {
             var existing = _results[i];
-            if (existing.AccountId == result.AccountId && existing.Uid == result.Uid
+            if (existing.AccountId == result.AccountId && existing.Folder == result.Folder && existing.Uid == result.Uid
                 && existing.AttachmentName == result.AttachmentName)
             {
                 _results[i] = result;
@@ -129,68 +130,81 @@ public partial class MainWindow : Window
         var rules = ruleRepo.GetAll();
         var uncheckedCount = 0;
         var pdfsWithoutText = 0;
+        var missingFolders = new List<string>();
 
         try
         {
             foreach (var account in accounts)
             {
-                var lastUid = accountRepo.GetLastSearchedUid(account.Id);
-                var uidValidity = accountRepo.GetUidValidity(account.Id);
-                var searchService = new MailSearchService();
-                var cacheInvalidated = false;
-
-                // Must run before the first document of this search is saved, otherwise it would delete it.
-                void InvalidateCacheIfUidValidityChanged()
+                foreach (var folder in account.Folders)
                 {
-                    if (!searchService.UidValidityChanged || cacheInvalidated)
-                        return;
+                    var lastUid = accountRepo.GetLastSearchedUid(account.Id, folder);
+                    var uidValidity = accountRepo.GetUidValidity(account.Id, folder);
+                    var searchService = new MailSearchService();
+                    var cacheInvalidated = false;
 
-                    cacheRepo.InvalidateCache(account.Id);
-                    for (var i = _results.Count - 1; i >= 0; i--)
+                    // Must run before the first document of this search is saved, otherwise it would delete it.
+                    void InvalidateCacheIfUidValidityChanged()
                     {
-                        if (_results[i].AccountId == account.Id)
-                            _results.RemoveAt(i);
+                        if (!searchService.UidValidityChanged || cacheInvalidated)
+                            return;
+
+                        cacheRepo.InvalidateCache(account.Id, folder);
+                        for (var i = _results.Count - 1; i >= 0; i--)
+                        {
+                            if (_results[i].AccountId == account.Id && _results[i].Folder == folder)
+                                _results.RemoveAt(i);
+                        }
+
+                        cacheInvalidated = true;
                     }
 
-                    cacheInvalidated = true;
-                }
-
-                try
-                {
-                    await foreach (var doc in searchService.SearchAccountAsync(
-                        account, classifier, rules, lastUid, uidValidity, progress, _cts.Token))
+                    try
                     {
+                        await foreach (var doc in searchService.SearchAccountAsync(
+                            account, folder, classifier, rules, lastUid, uidValidity, progress, _cts.Token))
+                        {
+                            InvalidateCacheIfUidValidityChanged();
+                            cacheRepo.SaveCachedDocument(doc);
+                            AddOrReplaceResult(doc.ToSearchResult());
+                        }
+                    }
+                    catch (FolderNotFoundException)
+                    {
+                        missingFolders.Add($"{account.DisplayName}: {folder}");
+                    }
+                    finally
+                    {
+                        uncheckedCount += searchService.UncheckedAttachments;
+                        pdfsWithoutText += searchService.PdfsWithoutText;
                         InvalidateCacheIfUidValidityChanged();
-                        cacheRepo.SaveCachedDocument(doc);
-                        AddOrReplaceResult(doc.ToSearchResult());
-                    }
-                }
-                finally
-                {
-                    uncheckedCount += searchService.UncheckedAttachments;
-                    pdfsWithoutText += searchService.PdfsWithoutText;
-                    InvalidateCacheIfUidValidityChanged();
 
-                    // Only emails whose attachments were all processed count; with a new UidValidity
-                    // the old UID is meaningless, so start from scratch if nothing was completed.
-                    if (searchService.LastProcessedUid.HasValue)
-                    {
-                        accountRepo.SetLastSearchedUid(account.Id, searchService.LastProcessedUid.Value);
-                    }
-                    else if (searchService.UidValidityChanged)
-                    {
-                        accountRepo.SetLastSearchedUid(account.Id, 0);
-                    }
+                        // Only emails whose attachments were all processed count; with a new UidValidity
+                        // the old UID is meaningless, so start from scratch if nothing was completed.
+                        if (searchService.LastProcessedUid.HasValue)
+                        {
+                            accountRepo.SetLastSearchedUid(account.Id, searchService.LastProcessedUid.Value, folder);
+                        }
+                        else if (searchService.UidValidityChanged)
+                        {
+                            accountRepo.SetLastSearchedUid(account.Id, 0, folder);
+                        }
 
-                    if (searchService.UidValidity.HasValue)
-                    {
-                        accountRepo.SetUidValidity(account.Id, searchService.UidValidity.Value);
+                        if (searchService.UidValidity.HasValue)
+                        {
+                            accountRepo.SetUidValidity(account.Id, searchService.UidValidity.Value, folder);
+                        }
                     }
                 }
             }
 
             StatusText.Text = $"Suche abgeschlossen – {InvoiceCount} Rechnung(en) gefunden."
                 + SkippedSummary(uncheckedCount, pdfsWithoutText);
+
+            if (missingFolders.Count > 0)
+            {
+                StatusText.Text += $" Ordner nicht gefunden: {string.Join(", ", missingFolders)}.";
+            }
         }
         catch (OperationCanceledException)
         {
@@ -247,7 +261,7 @@ public partial class MainWindow : Window
                 StatusText.Text = $"Klassifiziere \"{result.AttachmentName}\" neu ({i + 1}/{total})...";
 
                 var documentText = cacheRepo.GetDocumentText(
-                    result.AccountId, result.Uid, result.AttachmentName);
+                    result.AccountId, result.Uid, result.AttachmentName, result.Folder);
 
                 if (string.IsNullOrWhiteSpace(documentText))
                 {
@@ -268,7 +282,8 @@ public partial class MainWindow : Window
 
                 cacheRepo.UpdateClassification(
                     result.AccountId, result.Uid, result.AttachmentName,
-                    analysis.IsInvoice, analysis.Amount, analysis.InvoiceDate, analysis.Issuer, analysis.MatchedRule);
+                    analysis.IsInvoice, analysis.Amount, analysis.InvoiceDate, analysis.Issuer, analysis.MatchedRule,
+                    result.Folder);
 
                 AddOrReplaceResult(result with
                 {
@@ -333,7 +348,7 @@ public partial class MainWindow : Window
 
         foreach (var result in toExport)
         {
-            var data = cacheRepo.GetAttachmentData(result.AccountId, result.Uid, result.AttachmentName);
+            var data = cacheRepo.GetAttachmentData(result.AccountId, result.Uid, result.AttachmentName, result.Folder);
             if (data is null || data.Length == 0)
                 continue;
 
@@ -347,7 +362,7 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            cacheRepo.SetExportedDate(result.AccountId, result.Uid, result.AttachmentName, exportTime);
+            cacheRepo.SetExportedDate(result.AccountId, result.Uid, result.AttachmentName, exportTime, result.Folder);
 
             var index = _results.IndexOf(result);
             if (index >= 0)
@@ -391,7 +406,7 @@ public partial class MainWindow : Window
         using var cacheRepo = new DocumentCacheRepository();
         foreach (var result in selected)
         {
-            cacheRepo.SetExcluded(result.AccountId, result.Uid, result.AttachmentName, exclude);
+            cacheRepo.SetExcluded(result.AccountId, result.Uid, result.AttachmentName, exclude, result.Folder);
 
             var index = _results.IndexOf(result);
             if (index >= 0)
@@ -419,7 +434,7 @@ public partial class MainWindow : Window
         using var cacheRepo = new DocumentCacheRepository();
         foreach (var result in selected)
         {
-            cacheRepo.SetClassifiedManually(result.AccountId, result.Uid, result.AttachmentName, isInvoice);
+            cacheRepo.SetClassifiedManually(result.AccountId, result.Uid, result.AttachmentName, isInvoice, result.Folder);
             AddOrReplaceResult(result with { IsInvoice = isInvoice, ClassifiedManually = true });
         }
 
@@ -446,7 +461,7 @@ public partial class MainWindow : Window
         }
 
         using var cacheRepo = new DocumentCacheRepository();
-        var data = cacheRepo.GetAttachmentData(result.AccountId, result.Uid, result.AttachmentName);
+        var data = cacheRepo.GetAttachmentData(result.AccountId, result.Uid, result.AttachmentName, result.Folder);
 
         if (data is null || data.Length == 0)
         {

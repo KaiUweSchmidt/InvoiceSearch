@@ -29,12 +29,9 @@ public sealed class DocumentCacheRepository : IDisposable
         EnsureSchema();
     }
 
-    private void EnsureSchema()
-    {
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-            CREATE TABLE IF NOT EXISTS CachedDocuments (
+    private const string CreateTableColumns = """
                 AccountId INTEGER NOT NULL,
+                Folder TEXT NOT NULL DEFAULT 'INBOX',
                 Uid INTEGER NOT NULL,
                 AttachmentName TEXT NOT NULL,
                 DocumentText TEXT NOT NULL,
@@ -50,16 +47,79 @@ public sealed class DocumentCacheRepository : IDisposable
                 MatchedRule TEXT,
                 IsInvoice INTEGER NOT NULL DEFAULT 1,
                 ClassifiedManually INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (AccountId, Uid, AttachmentName),
+                PRIMARY KEY (AccountId, Folder, Uid, AttachmentName),
                 FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
-            )
             """;
+
+    private void EnsureSchema()
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = $"CREATE TABLE IF NOT EXISTS CachedDocuments ({CreateTableColumns})";
         cmd.ExecuteNonQuery();
 
         EnsureColumn("CachedDocuments", "MatchedRule", "TEXT");
         // Older versions cached invoices only, so existing rows are invoices.
         EnsureColumn("CachedDocuments", "IsInvoice", "INTEGER NOT NULL DEFAULT 1");
         EnsureColumn("CachedDocuments", "ClassifiedManually", "INTEGER NOT NULL DEFAULT 0");
+        MigrateFolderIntoKey();
+    }
+
+    /// <summary>
+    /// A UID is only unique within a folder, so the folder becomes part of the primary key. SQLite cannot
+    /// change a primary key, so the table is rebuilt; existing rows belong to the INBOX, the only folder
+    /// older versions searched.
+    /// </summary>
+    private void MigrateFolderIntoKey()
+    {
+        using (var check = _connection.CreateCommand())
+        {
+            check.CommandText = "SELECT COUNT(*) FROM pragma_table_info('CachedDocuments') WHERE name = 'Folder'";
+            if ((long)check.ExecuteScalar()! > 0)
+                return;
+        }
+
+        // Rows of accounts deleted before foreign keys were enforced must survive the copy, and the pragma
+        // has no effect inside a transaction.
+        var foreignKeys = SetForeignKeys(false);
+        try
+        {
+            RebuildWithFolderKey();
+        }
+        finally
+        {
+            SetForeignKeys(foreignKeys);
+        }
+    }
+
+    private bool SetForeignKeys(bool enabled)
+    {
+        using var pragma = _connection.CreateCommand();
+        pragma.CommandText = "PRAGMA foreign_keys";
+        var previous = (long)pragma.ExecuteScalar()! != 0;
+        pragma.CommandText = $"PRAGMA foreign_keys = {(enabled ? "ON" : "OFF")}";
+        pragma.ExecuteNonQuery();
+        return previous;
+    }
+
+    private void RebuildWithFolderKey()
+    {
+        using var transaction = _connection.BeginTransaction();
+        using var cmd = _connection.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = $"""
+            ALTER TABLE CachedDocuments RENAME TO CachedDocuments_old;
+            CREATE TABLE CachedDocuments ({CreateTableColumns});
+            INSERT INTO CachedDocuments
+                (AccountId, Folder, Uid, AttachmentName, DocumentText, AttachmentData, "From", ReceivedDate, Subject,
+                 InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule, IsInvoice, ClassifiedManually)
+            SELECT AccountId, '{EmailAccount.DefaultFolder}', Uid, AttachmentName, DocumentText, AttachmentData, "From", ReceivedDate, Subject,
+                   InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule, IsInvoice, ClassifiedManually
+            FROM CachedDocuments_old;
+            DROP TABLE CachedDocuments_old;
+            """;
+        cmd.ExecuteNonQuery();
+        transaction.Commit();
+
     }
 
     /// <summary>
@@ -91,14 +151,14 @@ public sealed class DocumentCacheRepository : IDisposable
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             INSERT INTO CachedDocuments
-                (AccountId, Uid, AttachmentName, DocumentText, AttachmentData,
+                (AccountId, Folder, Uid, AttachmentName, DocumentText, AttachmentData,
                  "From", ReceivedDate, Subject, InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule,
                  IsInvoice, ClassifiedManually)
             VALUES
-                (@accountId, @uid, @attachmentName, @documentText, @attachmentData,
+                (@accountId, @folder, @uid, @attachmentName, @documentText, @attachmentData,
                  @from, @receivedDate, @subject, @amount, @invoiceDate, @issuer, @isExcluded, @exportedDate, @matchedRule,
                  @isInvoice, @classifiedManually)
-            ON CONFLICT(AccountId, Uid, AttachmentName) DO UPDATE SET
+            ON CONFLICT(AccountId, Folder, Uid, AttachmentName) DO UPDATE SET
                 DocumentText = @documentText,
                 AttachmentData = @attachmentData,
                 InvoiceAmount = @amount,
@@ -108,6 +168,7 @@ public sealed class DocumentCacheRepository : IDisposable
                 IsInvoice = CASE WHEN ClassifiedManually = 1 THEN IsInvoice ELSE @isInvoice END
             """;
         cmd.Parameters.AddWithValue("@accountId", doc.AccountId);
+        cmd.Parameters.AddWithValue("@folder", doc.Folder);
         cmd.Parameters.AddWithValue("@uid", (long)doc.Uid);
         cmd.Parameters.AddWithValue("@attachmentName", doc.AttachmentName);
         cmd.Parameters.AddWithValue("@documentText", doc.DocumentText);
@@ -133,7 +194,7 @@ public sealed class DocumentCacheRepository : IDisposable
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            SELECT AccountId, Uid, "From", ReceivedDate, Subject, AttachmentName,
+            SELECT AccountId, Folder, Uid, "From", ReceivedDate, Subject, AttachmentName,
                    InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule,
                    IsInvoice, ClassifiedManually
             FROM CachedDocuments
@@ -147,19 +208,20 @@ public sealed class DocumentCacheRepository : IDisposable
             results.Add(new InvoiceSearchResult
             {
                 AccountId = reader.GetInt32(0),
-                Uid = (uint)reader.GetInt64(1),
-                From = reader.GetString(2),
-                ReceivedDate = DateTime.TryParse(reader.GetString(3), out var dt) ? dt : DateTime.MinValue,
-                Subject = reader.GetString(4),
-                AttachmentName = reader.GetString(5),
-                InvoiceAmount = reader.IsDBNull(6) ? null : reader.GetDecimal(6),
-                InvoiceDate = reader.IsDBNull(7) ? null : reader.GetString(7),
-                InvoiceIssuer = reader.IsDBNull(8) ? null : reader.GetString(8),
-                IsExcluded = reader.GetInt32(9) != 0,
-                ExportedDate = reader.IsDBNull(10) ? null : DateTime.TryParse(reader.GetString(10), out var ed) ? ed : null,
-                MatchedRule = reader.IsDBNull(11) ? null : reader.GetString(11),
-                IsInvoice = reader.GetInt32(12) != 0,
-                ClassifiedManually = reader.GetInt32(13) != 0
+                Folder = reader.GetString(1),
+                Uid = (uint)reader.GetInt64(2),
+                From = reader.GetString(3),
+                ReceivedDate = DateTime.TryParse(reader.GetString(4), out var dt) ? dt : DateTime.MinValue,
+                Subject = reader.GetString(5),
+                AttachmentName = reader.GetString(6),
+                InvoiceAmount = reader.IsDBNull(7) ? null : reader.GetDecimal(7),
+                InvoiceDate = reader.IsDBNull(8) ? null : reader.GetString(8),
+                InvoiceIssuer = reader.IsDBNull(9) ? null : reader.GetString(9),
+                IsExcluded = reader.GetInt32(10) != 0,
+                ExportedDate = reader.IsDBNull(11) ? null : DateTime.TryParse(reader.GetString(11), out var ed) ? ed : null,
+                MatchedRule = reader.IsDBNull(12) ? null : reader.GetString(12),
+                IsInvoice = reader.GetInt32(13) != 0,
+                ClassifiedManually = reader.GetInt32(14) != 0
             });
         }
 
@@ -169,14 +231,15 @@ public sealed class DocumentCacheRepository : IDisposable
     /// <summary>
     /// Returns the document text for offline reclassification.
     /// </summary>
-    public string? GetDocumentText(int accountId, uint uid, string attachmentName)
+    public string? GetDocumentText(int accountId, uint uid, string attachmentName, string folder = EmailAccount.DefaultFolder)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             SELECT DocumentText FROM CachedDocuments
-            WHERE AccountId = @accountId AND Uid = @uid AND AttachmentName = @attachmentName
+            WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
         cmd.Parameters.AddWithValue("@uid", (long)uid);
         cmd.Parameters.AddWithValue("@attachmentName", attachmentName);
         return cmd.ExecuteScalar() as string;
@@ -185,14 +248,15 @@ public sealed class DocumentCacheRepository : IDisposable
     /// <summary>
     /// Returns the cached attachment data for export or opening.
     /// </summary>
-    public byte[]? GetAttachmentData(int accountId, uint uid, string attachmentName)
+    public byte[]? GetAttachmentData(int accountId, uint uid, string attachmentName, string folder = EmailAccount.DefaultFolder)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             SELECT AttachmentData FROM CachedDocuments
-            WHERE AccountId = @accountId AND Uid = @uid AND AttachmentName = @attachmentName
+            WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
         cmd.Parameters.AddWithValue("@uid", (long)uid);
         cmd.Parameters.AddWithValue("@attachmentName", attachmentName);
         return cmd.ExecuteScalar() as byte[];
@@ -202,16 +266,18 @@ public sealed class DocumentCacheRepository : IDisposable
     /// Updates classification fields after reclassification. Callers skip manually classified documents.
     /// </summary>
     public void UpdateClassification(int accountId, uint uid, string attachmentName,
-        bool isInvoice, decimal? amount, string? invoiceDate, string? issuer, string? matchedRule)
+        bool isInvoice, decimal? amount, string? invoiceDate, string? issuer, string? matchedRule,
+        string folder = EmailAccount.DefaultFolder)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             UPDATE CachedDocuments
             SET IsInvoice = @isInvoice, InvoiceAmount = @amount, InvoiceDate = @invoiceDate,
                 InvoiceIssuer = @issuer, MatchedRule = @matchedRule
-            WHERE AccountId = @accountId AND Uid = @uid AND AttachmentName = @attachmentName
+            WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
         cmd.Parameters.AddWithValue("@uid", (long)uid);
         cmd.Parameters.AddWithValue("@attachmentName", attachmentName);
         cmd.Parameters.AddWithValue("@isInvoice", isInvoice ? 1 : 0);
@@ -225,14 +291,16 @@ public sealed class DocumentCacheRepository : IDisposable
     /// <summary>
     /// Marks a document manually as invoice or non-invoice; reclassification no longer changes it.
     /// </summary>
-    public void SetClassifiedManually(int accountId, uint uid, string attachmentName, bool isInvoice)
+    public void SetClassifiedManually(int accountId, uint uid, string attachmentName, bool isInvoice,
+        string folder = EmailAccount.DefaultFolder)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             UPDATE CachedDocuments SET IsInvoice = @isInvoice, ClassifiedManually = 1
-            WHERE AccountId = @accountId AND Uid = @uid AND AttachmentName = @attachmentName
+            WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
         cmd.Parameters.AddWithValue("@uid", (long)uid);
         cmd.Parameters.AddWithValue("@attachmentName", attachmentName);
         cmd.Parameters.AddWithValue("@isInvoice", isInvoice ? 1 : 0);
@@ -242,14 +310,16 @@ public sealed class DocumentCacheRepository : IDisposable
     /// <summary>
     /// Sets the excluded state for a cached document.
     /// </summary>
-    public void SetExcluded(int accountId, uint uid, string attachmentName, bool isExcluded)
+    public void SetExcluded(int accountId, uint uid, string attachmentName, bool isExcluded,
+        string folder = EmailAccount.DefaultFolder)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             UPDATE CachedDocuments SET IsExcluded = @isExcluded
-            WHERE AccountId = @accountId AND Uid = @uid AND AttachmentName = @attachmentName
+            WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
         cmd.Parameters.AddWithValue("@uid", (long)uid);
         cmd.Parameters.AddWithValue("@attachmentName", attachmentName);
         cmd.Parameters.AddWithValue("@isExcluded", isExcluded ? 1 : 0);
@@ -259,14 +329,16 @@ public sealed class DocumentCacheRepository : IDisposable
     /// <summary>
     /// Records the export timestamp for a document.
     /// </summary>
-    public void SetExportedDate(int accountId, uint uid, string attachmentName, DateTime exportedDate)
+    public void SetExportedDate(int accountId, uint uid, string attachmentName, DateTime exportedDate,
+        string folder = EmailAccount.DefaultFolder)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             UPDATE CachedDocuments SET ExportedDate = @exportedDate
-            WHERE AccountId = @accountId AND Uid = @uid AND AttachmentName = @attachmentName
+            WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
         cmd.Parameters.AddWithValue("@uid", (long)uid);
         cmd.Parameters.AddWithValue("@attachmentName", attachmentName);
         cmd.Parameters.AddWithValue("@exportedDate", exportedDate.ToString("o"));
@@ -274,13 +346,14 @@ public sealed class DocumentCacheRepository : IDisposable
     }
 
     /// <summary>
-    /// Invalidates all cached documents for an account (used when UidValidity changes).
+    /// Invalidates all cached documents of a folder (used when its UidValidity changes).
     /// </summary>
-    public void InvalidateCache(int accountId)
+    public void InvalidateCache(int accountId, string folder = EmailAccount.DefaultFolder)
     {
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "DELETE FROM CachedDocuments WHERE AccountId = @accountId";
+        cmd.CommandText = "DELETE FROM CachedDocuments WHERE AccountId = @accountId AND Folder = @folder";
         cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
         cmd.ExecuteNonQuery();
     }
 

@@ -6,8 +6,9 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 
 ### E-Mail-Anbindung (IMAP)
 - Verbindung zu beliebig vielen E-Mail-Konten über IMAP/SSL (MailKit)
-- Inkrementelles Laden neuer E-Mails – bereits verarbeitete Nachrichten werden übersprungen
-- Automatische Erkennung von UidValidity-Änderungen mit Cache-Invalidierung
+- Inkrementelles Laden neuer E-Mails – je Ordner holt die Suche nur Nachrichten mit einer UID oberhalb der zuletzt verarbeiteten vom Server; bereits verarbeitete Nachrichten werden nicht erneut geladen
+- Je Konto wählbare Ordner (Standard: `INBOX`), auch Unterordner wie Archiv oder Regelordner; der Suchstand wird je Ordner geführt
+- Automatische Erkennung von UidValidity-Änderungen mit Cache-Invalidierung (nur für den betroffenen Ordner)
 - Unterstützung für PDF-, TXT-, CSV-, HTML- und XML-Anhänge; Textanhänge werden mit dem Zeichensatz aus dem MIME-Teil gelesen (Standard UTF-8)
 - Eine E-Mail gilt erst als verarbeitet, wenn alle ihre Anhänge geprüft sind. Ist Ollama nicht erreichbar oder antwortet nicht rechtzeitig, bricht die Suche mit einer Fehlermeldung ab; die noch nicht geprüften E-Mails werden bei der nächsten Suche erneut verarbeitet
 - Einzelne defekte Anhänge (z. B. beschädigte PDF) oder unbrauchbare Antworten des Modells brechen die Suche nicht ab; die Statuszeile meldet am Ende, wie viele Anhänge nicht geprüft werden konnten
@@ -78,7 +79,7 @@ dotnet run
 
 ## Erste Schritte
 
-1. **E-Mail-Konto anlegen:** *Datei → Konten* – IMAP-Server, Port, Benutzername und Passwort eingeben. Die Verbindung kann direkt getestet werden.
+1. **E-Mail-Konto anlegen:** *Datei → Konten* – IMAP-Server, Port, Benutzername und Passwort eingeben. Die Verbindung kann direkt getestet werden. Mit *Ordner laden* holt der Dialog die Ordner des Postfachs vom Server; per Häkchen wählst du, welche durchsucht werden (ohne Laden bleibt es bei der gespeicherten Auswahl, anfangs `INBOX`). Die Übersicht zeigt den Ordner je Dokument in der Spalte „Ordner“.
 2. **Ollama starten:** Sicherstellen, dass Ollama lokal läuft (`http://localhost:11434`).
 3. **Suche starten:** Über die Toolbar *🔍 Suche starten* – neue E-Mails werden geladen, ihre Anhänge klassifiziert und gecacht.
 4. **Ablageort festlegen:** *Datei → Ablageort festlegen…* – Zielverzeichnis für den Export wählen.
@@ -138,6 +139,6 @@ Alle lokalen Daten liegen unter `%LocalAppData%\InvoiceSearch\`:
 
 | Datei | Inhalt |
 |---|---|
-| `accounts.db` | SQLite-Datenbank (Konten, Suchstand, Dokumenten-Cache mit allen Anhängen, Klassifikationsregeln); wächst mit den Anhängen im Postfach |
+| `accounts.db` | SQLite-Datenbank (Konten mit gewählten Ordnern, Suchstand je Konto und Ordner, Dokumenten-Cache mit allen Anhängen, Klassifikationsregeln); wächst mit den Anhängen im Postfach |
 | `window-placement.json` | Fensterposition und -größe |
 | `app-settings.json` | App-Einstellungen (Standard-Ablageort) |
