@@ -167,13 +167,27 @@ public sealed class ClassificationService : IInvoiceClassifier
 
         try
         {
-            return JsonSerializer.Deserialize<InvoiceAnalysis>(ollamaResponse.Response);
+            return JsonSerializer.Deserialize<InvoiceAnalysis>(StripCodeFence(ollamaResponse.Response));
         }
         catch (JsonException)
         {
             // An unusable answer concerns this document only; the caller counts it as not checked.
             return null;
         }
+    }
+
+    /// <summary>
+    /// Models sometimes wrap the JSON in a markdown code block despite the JSON format request.
+    /// </summary>
+    internal static string StripCodeFence(string answer)
+    {
+        var trimmed = answer.Trim();
+        if (!trimmed.StartsWith("```", StringComparison.Ordinal))
+            return trimmed;
+
+        var start = trimmed.IndexOf('\n') + 1;
+        var end = trimmed.LastIndexOf("```", StringComparison.Ordinal);
+        return start > 0 && end >= start ? trimmed[start..end].Trim() : trimmed;
     }
 
     private sealed record OllamaRequest

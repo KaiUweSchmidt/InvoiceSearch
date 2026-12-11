@@ -236,7 +236,7 @@ public sealed class AccountRepository : IDisposable
     /// <summary>
     /// Returns the last processed IMAP UID of a folder, or <c>null</c> if no search has been recorded.
     /// </summary>
-    public uint? GetLastSearchedUid(int accountId, string folder = EmailAccount.DefaultFolder)
+    public uint? GetLastSearchedUid(int accountId, string folder)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = "SELECT LastSearchedUid FROM FolderSearchState WHERE AccountId = @accountId AND Folder = @folder";
@@ -249,7 +249,7 @@ public sealed class AccountRepository : IDisposable
     /// <summary>
     /// Stores the last processed IMAP UID of a folder (upsert).
     /// </summary>
-    public void SetLastSearchedUid(int accountId, uint uid, string folder = EmailAccount.DefaultFolder)
+    public void SetLastSearchedUid(int accountId, string folder, uint uid)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
@@ -266,7 +266,7 @@ public sealed class AccountRepository : IDisposable
     /// <summary>
     /// Returns the stored UidValidity of a folder, or <c>null</c> if not set.
     /// </summary>
-    public uint? GetUidValidity(int accountId, string folder = EmailAccount.DefaultFolder)
+    public uint? GetUidValidity(int accountId, string folder)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = "SELECT UidValidity FROM FolderSearchState WHERE AccountId = @accountId AND Folder = @folder";
@@ -279,7 +279,7 @@ public sealed class AccountRepository : IDisposable
     /// <summary>
     /// Stores the UidValidity of a folder (upsert).
     /// </summary>
-    public void SetUidValidity(int accountId, uint uidValidity, string folder = EmailAccount.DefaultFolder)
+    public void SetUidValidity(int accountId, string folder, uint uidValidity)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """

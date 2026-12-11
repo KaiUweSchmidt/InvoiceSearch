@@ -28,8 +28,8 @@ public class SqliteDatabaseTests : IDisposable
             EncryptedPassword = [0x01]
         });
         var id = accounts.GetAll()[0].Id;
-        accounts.SetLastSearchedUid(id, 42);
-        accounts.SetLastSearchedUid(id, 7, "Archiv");
+        accounts.SetLastSearchedUid(id, "INBOX", 42);
+        accounts.SetLastSearchedUid(id, "Archiv", 7);
         cache.SaveCachedDocument(new CachedDocument { AccountId = id, Uid = 42, AttachmentName = "a.pdf" });
         return id;
     }

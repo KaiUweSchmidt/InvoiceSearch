@@ -183,16 +183,16 @@ public partial class MainWindow : Window
                         // the old UID is meaningless, so start from scratch if nothing was completed.
                         if (searchService.LastProcessedUid.HasValue)
                         {
-                            accountRepo.SetLastSearchedUid(account.Id, searchService.LastProcessedUid.Value, folder);
+                            accountRepo.SetLastSearchedUid(account.Id, folder, searchService.LastProcessedUid.Value);
                         }
                         else if (searchService.UidValidityChanged)
                         {
-                            accountRepo.SetLastSearchedUid(account.Id, 0, folder);
+                            accountRepo.SetLastSearchedUid(account.Id, folder, 0);
                         }
 
                         if (searchService.UidValidity.HasValue)
                         {
-                            accountRepo.SetUidValidity(account.Id, searchService.UidValidity.Value, folder);
+                            accountRepo.SetUidValidity(account.Id, folder, searchService.UidValidity.Value);
                         }
                     }
                 }
@@ -242,9 +242,9 @@ public partial class MainWindow : Window
         _cts = new CancellationTokenSource();
         SetSearchingState(true);
 
-        var classifier = new ClassificationService();
         using var cacheRepo = new DocumentCacheRepository();
         using var ruleRepo = new ClassificationRuleRepository();
+        var reclassifier = new DocumentReclassifier(new ClassificationService(), cacheRepo);
         var rules = ruleRepo.GetAll();
         var toReclassify = _results.Where(r => !r.ClassifiedManually).ToList();
         var uncheckedCount = 0;
@@ -260,41 +260,20 @@ public partial class MainWindow : Window
                 _cts.Token.ThrowIfCancellationRequested();
                 StatusText.Text = $"Klassifiziere \"{result.AttachmentName}\" neu ({i + 1}/{total})...";
 
-                var documentText = cacheRepo.GetDocumentText(
-                    result.AccountId, result.Uid, result.AttachmentName, result.Folder);
-
-                if (string.IsNullOrWhiteSpace(documentText))
+                var outcome = await reclassifier.ReclassifyAsync(result, rules, _cts.Token);
+                switch (outcome.Outcome)
                 {
-                    withoutText++;
-                    continue;
+                    case DocumentReclassifier.Outcome.NoText:
+                        withoutText++;
+                        break;
+                    case DocumentReclassifier.Outcome.Unchecked:
+                        uncheckedCount++;
+                        break;
+                    case DocumentReclassifier.Outcome.Updated:
+                        AddOrReplaceResult(outcome.Updated!);
+                        break;
                 }
-
-                var analysis = await MailProcessor.ClassifyAsync(
-                    classifier,
-                    new ClassificationInput(documentText, result.From, result.Subject, result.AttachmentName),
-                    rules, _cts.Token);
-
-                if (analysis is null)
-                {
-                    uncheckedCount++;
-                    continue;
-                }
-
-                cacheRepo.UpdateClassification(
-                    result.AccountId, result.Uid, result.AttachmentName,
-                    analysis.IsInvoice, analysis.Amount, analysis.InvoiceDate, analysis.Issuer, analysis.MatchedRule,
-                    result.Folder);
-
-                AddOrReplaceResult(result with
-                {
-                    IsInvoice = analysis.IsInvoice,
-                    InvoiceAmount = analysis.Amount,
-                    InvoiceDate = analysis.InvoiceDate,
-                    InvoiceIssuer = analysis.Issuer,
-                    MatchedRule = analysis.MatchedRule
-                });
             }
-
             StatusText.Text = $"Neuklassifizierung abgeschlossen – {InvoiceCount} Rechnung(en)."
                 + SkippedSummary(uncheckedCount, withoutText);
         }
@@ -348,7 +327,7 @@ public partial class MainWindow : Window
 
         foreach (var result in toExport)
         {
-            var data = cacheRepo.GetAttachmentData(result.AccountId, result.Uid, result.AttachmentName, result.Folder);
+            var data = cacheRepo.GetAttachmentData(result.AccountId, result.Folder, result.Uid, result.AttachmentName);
             if (data is null || data.Length == 0)
                 continue;
 
@@ -362,7 +341,7 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            cacheRepo.SetExportedDate(result.AccountId, result.Uid, result.AttachmentName, exportTime, result.Folder);
+            cacheRepo.SetExportedDate(result.AccountId, result.Folder, result.Uid, result.AttachmentName, exportTime);
 
             var index = _results.IndexOf(result);
             if (index >= 0)
@@ -406,7 +385,7 @@ public partial class MainWindow : Window
         using var cacheRepo = new DocumentCacheRepository();
         foreach (var result in selected)
         {
-            cacheRepo.SetExcluded(result.AccountId, result.Uid, result.AttachmentName, exclude, result.Folder);
+            cacheRepo.SetExcluded(result.AccountId, result.Folder, result.Uid, result.AttachmentName, exclude);
 
             var index = _results.IndexOf(result);
             if (index >= 0)
@@ -434,7 +413,7 @@ public partial class MainWindow : Window
         using var cacheRepo = new DocumentCacheRepository();
         foreach (var result in selected)
         {
-            cacheRepo.SetClassifiedManually(result.AccountId, result.Uid, result.AttachmentName, isInvoice, result.Folder);
+            cacheRepo.SetClassifiedManually(result.AccountId, result.Folder, result.Uid, result.AttachmentName, isInvoice);
             AddOrReplaceResult(result with { IsInvoice = isInvoice, ClassifiedManually = true });
         }
 
@@ -461,7 +440,7 @@ public partial class MainWindow : Window
         }
 
         using var cacheRepo = new DocumentCacheRepository();
-        var data = cacheRepo.GetAttachmentData(result.AccountId, result.Uid, result.AttachmentName, result.Folder);
+        var data = cacheRepo.GetAttachmentData(result.AccountId, result.Folder, result.Uid, result.AttachmentName);
 
         if (data is null || data.Length == 0)
         {

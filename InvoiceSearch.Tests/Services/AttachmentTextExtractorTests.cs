@@ -46,6 +46,9 @@ public class AttachmentTextExtractorTests
     [InlineData("daten.csv")]
     [InlineData("mail.htm")]
     [InlineData("info.txt")]
+    [InlineData("Daten.XML")]
+    [InlineData("Rechnung.Pdf")]
+    [InlineData("Rechnung 03.2026.pdf")]
     public void WhenFileHasSupportedExtensionThenIsSupportedReturnsTrue(string fileName)
     {
         Assert.True(AttachmentTextExtractor.IsSupported(fileName));
@@ -53,7 +56,11 @@ public class AttachmentTextExtractorTests
 
     [Theory]
     [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
     [InlineData("pdf")]
+    [InlineData("archiv.zip")]
+    [InlineData("Rechnung.docx")]
     [InlineData("rechnung.pdf.exe")]
     [InlineData("bild.png")]
     public void WhenFileHasOtherExtensionThenIsSupportedReturnsFalse(string? fileName)
