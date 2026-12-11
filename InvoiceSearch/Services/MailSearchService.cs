@@ -1,4 +1,3 @@
-using System.IO;
 using System.Runtime.CompilerServices;
 using InvoiceSearch.Models;
 using MailKit;
@@ -9,21 +8,30 @@ using MimeKit;
 namespace InvoiceSearch.Services;
 
 /// <summary>
-/// Searches email accounts for attachments that contain invoices,
-/// using MailKit for IMAP access and ClassificationService for AI analysis.
+/// Fetches new emails of an account via IMAP and hands them to <see cref="MailProcessor"/>.
 /// </summary>
 public sealed class MailSearchService
 {
-    private static readonly HashSet<string> s_pdfExtensions = [".pdf"];
-    private static readonly HashSet<string> s_textExtensions = [".txt", ".csv", ".html", ".htm", ".xml"];
+    private MailProcessor? _processor;
 
     /// <summary>
-    /// Gets the highest UID processed during the last search call.
+    /// Gets the highest UID of the last search call whose attachments were all processed. After a
+    /// classifier outage it stays at the last complete email, so the rest is searched again next time.
     /// </summary>
-    public uint? LastProcessedUid { get; private set; }
+    public uint? LastProcessedUid => _processor?.LastCompletedUid;
 
     /// <summary>
-    /// Gets the UidValidity of the inbox after opening.
+    /// Gets the number of attachments of the last search call that could not be checked.
+    /// </summary>
+    public int UncheckedAttachments => _processor?.UncheckedAttachments ?? 0;
+
+    /// <summary>
+    /// Gets the number of PDFs without a text layer skipped during the last search call.
+    /// </summary>
+    public int PdfsWithoutText => _processor?.PdfsWithoutText ?? 0;
+
+    /// <summary>
+    /// Gets the UidValidity of the searched folder after opening.
     /// </summary>
     public uint? UidValidity { get; private set; }
 
@@ -33,13 +41,14 @@ public sealed class MailSearchService
     public bool UidValidityChanged { get; private set; }
 
     /// <summary>
-    /// Searches the INBOX of the given account for emails with invoice attachments.
-    /// Supports incremental search via <paramref name="startAfterUid"/> and
-    /// automatic UidValidity change detection via <paramref name="expectedUidValidity"/>.
+    /// Searches one folder of the given account and returns every supported attachment, invoice or not.
+    /// Supports incremental search via <paramref name="startAfterUid"/>, which fetches only newer emails,
+    /// and automatic UidValidity change detection via <paramref name="expectedUidValidity"/>.
     /// </summary>
     public async IAsyncEnumerable<CachedDocument> SearchAccountAsync(
         EmailAccount account,
-        ClassificationService classifier,
+        string folderName,
+        IInvoiceClassifier classifier,
         IReadOnlyList<ClassificationRule>? classificationRules = null,
         uint? startAfterUid = null,
         uint? expectedUidValidity = null,
@@ -48,8 +57,9 @@ public sealed class MailSearchService
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(classifier);
+        ArgumentException.ThrowIfNullOrWhiteSpace(folderName);
 
-        LastProcessedUid = null;
+        _processor = null;
         UidValidityChanged = false;
         var password = CredentialProtector.Unprotect(account.EncryptedPassword);
 
@@ -62,151 +72,72 @@ public sealed class MailSearchService
         await client.ConnectAsync(account.ImapServer, account.ImapPort, socketOptions, cancellationToken);
         await client.AuthenticateAsync(account.Username, password, cancellationToken);
 
-        var inbox = client.Inbox;
-        await inbox.OpenAsync(FolderAccess.ReadOnly, cancellationToken);
+        var folder = await client.GetFolderAsync(folderName, cancellationToken);
+        await folder.OpenAsync(FolderAccess.ReadOnly, cancellationToken);
 
-        UidValidity = inbox.UidValidity;
+        UidValidity = folder.UidValidity;
 
-        if (expectedUidValidity.HasValue && inbox.UidValidity != expectedUidValidity.Value)
+        if (expectedUidValidity.HasValue && folder.UidValidity != expectedUidValidity.Value)
         {
             UidValidityChanged = true;
             startAfterUid = null;
-            progress?.Report("UidValidity geändert – suche alle E-Mails neu...");
+            progress?.Report($"UidValidity von \"{folderName}\" geändert – suche alle E-Mails neu...");
         }
 
         var fetchItems = MessageSummaryItems.UniqueId
                        | MessageSummaryItems.Envelope
                        | MessageSummaryItems.BodyStructure;
 
-        progress?.Report($"Lade Nachrichtenübersicht ({inbox.Count} E-Mails)...");
-        var allSummaries = await inbox.FetchAsync(0, -1, fetchItems, cancellationToken);
-
-        IList<IMessageSummary> summaries = startAfterUid.HasValue
-            ? [.. allSummaries.Where(s => s.UniqueId.Id > startAfterUid.Value)]
-            : allSummaries;
-
-        progress?.Report(startAfterUid.HasValue
-            ? $"{summaries.Count} neue E-Mails seit letzter Suche..."
-            : $"{summaries.Count} E-Mails geladen...");
-
-        var totalWithAttachments = 0;
-        var processed = 0;
-
-        foreach (var summary in summaries)
+        IList<IMessageSummary> summaries;
+        if (startAfterUid.HasValue)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            LastProcessedUid = summary.UniqueId.Id;
-
-            var attachments = GetSupportedAttachments(summary);
-            if (attachments.Count == 0)
-                continue;
-
-            totalWithAttachments++;
-
-            foreach (var attachment in attachments)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                processed++;
-
-                var fileName = attachment.FileName ?? "unbekannt";
-                progress?.Report($"Analysiere Anhang \"{fileName}\" ({processed})...");
-
-                var fromAddress = summary.Envelope?.From?.Mailboxes.FirstOrDefault();
-                var from = fromAddress is not null
-                    ? (string.IsNullOrEmpty(fromAddress.Name) ? fromAddress.Address : $"{fromAddress.Name} <{fromAddress.Address}>")
-                    : string.Empty;
-
-                string documentText;
-                byte[] attachmentData;
-                InvoiceAnalysis? analysis;
-                try
-                {
-                    (documentText, attachmentData, analysis) = await AnalyzeAttachmentAsync(
-                        inbox, summary.UniqueId, attachment, classifier, classificationRules,
-                        from, summary.Envelope?.Subject, attachment.FileName, cancellationToken);
-                }
-                catch (Exception)
-                {
-                    continue;
-                }
-
-                if (analysis is not { IsInvoice: true })
-                    continue;
-
-                yield return new CachedDocument
-                {
-                    AccountId = account.Id,
-                    Uid = summary.UniqueId.Id,
-                    DocumentText = documentText,
-                    AttachmentData = attachmentData,
-                    From = from,
-                    ReceivedDate = summary.Envelope?.Date?.LocalDateTime ?? DateTime.MinValue,
-                    Subject = summary.Envelope?.Subject ?? string.Empty,
-                    AttachmentName = fileName,
-                    InvoiceAmount = analysis.Amount,
-                    InvoiceDate = analysis.InvoiceDate,
-                    InvoiceIssuer = analysis.Issuer,
-                    MatchedRule = analysis.MatchedRule
-                };
-            }
-        }
-
-        await client.DisconnectAsync(quit: true, cancellationToken);
-        progress?.Report($"Konto \"{account.DisplayName}\" abgeschlossen – {totalWithAttachments} E-Mails mit Anhängen geprüft.");
-    }
-
-    private static List<BodyPartBasic> GetSupportedAttachments(IMessageSummary summary)
-    {
-        var result = new List<BodyPartBasic>();
-
-        foreach (var part in summary.Attachments)
-        {
-            var ext = Path.GetExtension(part.FileName)?.ToLowerInvariant();
-            if (ext is not null && (s_pdfExtensions.Contains(ext) || s_textExtensions.Contains(ext)))
-            {
-                result.Add(part);
-            }
-        }
-
-        return result;
-    }
-
-    private static async Task<(string DocumentText, byte[] AttachmentData, InvoiceAnalysis? Analysis)> AnalyzeAttachmentAsync(
-        IMailFolder folder,
-        UniqueId uid,
-        BodyPartBasic attachment,
-        ClassificationService classifier,
-        IReadOnlyList<ClassificationRule>? classificationRules,
-        string from,
-        string? subject,
-        string? attachmentName,
-        CancellationToken cancellationToken)
-    {
-        var entity = await folder.GetBodyPartAsync(uid, attachment, cancellationToken);
-        if (entity is not MimePart mimePart || mimePart.Content is null)
-            return (string.Empty, [], null);
-
-        using var ms = new MemoryStream();
-        await mimePart.Content.DecodeToAsync(ms, cancellationToken);
-        var bytes = ms.ToArray();
-
-        var ext = Path.GetExtension(attachment.FileName)?.ToLowerInvariant();
-        string documentText;
-
-        if (s_pdfExtensions.Contains(ext!))
-        {
-            documentText = PdfTextExtractor.ExtractText(bytes);
+            progress?.Report($"Prüfe \"{folderName}\" auf neue E-Mails...");
+            summaries = startAfterUid.Value == uint.MaxValue
+                ? []
+                : [.. UidFilter.OnlyNewer(
+                    await folder.FetchAsync(
+                        new UniqueIdRange(new UniqueId(startAfterUid.Value + 1), UniqueId.MaxValue),
+                        fetchItems, cancellationToken),
+                    s => s.UniqueId.Id, startAfterUid)];
+            progress?.Report($"{summaries.Count} neue E-Mails in \"{folderName}\" seit letzter Suche...");
         }
         else
         {
-            documentText = System.Text.Encoding.UTF8.GetString(bytes);
+            progress?.Report($"Lade Nachrichtenübersicht von \"{folderName}\" ({folder.Count} E-Mails)...");
+            summaries = await folder.FetchAsync(0, -1, fetchItems, cancellationToken);
+            progress?.Report($"{summaries.Count} E-Mails geladen...");
         }
 
-        if (string.IsNullOrWhiteSpace(documentText))
-            return (string.Empty, bytes, null);
+        var processor = new MailProcessor(classifier, classificationRules);
+        _processor = processor;
+        var mails = summaries.Select(summary => ToMail(folder, summary)).ToList();
 
-        var analysis = await classifier.AnalyzeDocumentAsync(
-            new ClassificationInput(documentText, from, subject, attachmentName), classificationRules, cancellationToken);
-        return (documentText, bytes, analysis);
+        await foreach (var document in processor.ProcessAsync(account.Id, mails, progress, cancellationToken))
+            yield return document with { Folder = folderName };
+
+        await client.DisconnectAsync(quit: true, cancellationToken);
+        progress?.Report($"Konto \"{account.DisplayName}\", Ordner \"{folderName}\" abgeschlossen – {processor.MailsWithAttachments} E-Mails mit Anhängen geprüft.");
+    }
+
+    private static MailToProcess ToMail(IMailFolder folder, IMessageSummary summary)
+    {
+        var fromAddress = summary.Envelope?.From?.Mailboxes.FirstOrDefault();
+        var from = fromAddress is not null
+            ? (string.IsNullOrEmpty(fromAddress.Name) ? fromAddress.Address : $"{fromAddress.Name} <{fromAddress.Address}>")
+            : string.Empty;
+
+        var attachments = summary.Attachments
+            .Where(part => AttachmentTextExtractor.IsSupported(part.FileName))
+            .Select(part => new AttachmentSource(
+                part.FileName!,
+                async ct => await folder.GetBodyPartAsync(summary.UniqueId, part, ct) as MimePart))
+            .ToList();
+
+        return new MailToProcess(
+            summary.UniqueId.Id,
+            from,
+            summary.Envelope?.Subject ?? string.Empty,
+            summary.Envelope?.Date?.LocalDateTime ?? DateTime.MinValue,
+            attachments);
     }
 }

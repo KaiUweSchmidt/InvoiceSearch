@@ -54,12 +54,16 @@ public class CachedDocumentTests
             IsExcluded = true,
             ExportedDate = exported,
             DocumentText = "Some text",
-            MatchedRule = "Telekom"
+            MatchedRule = "Telekom",
+            IsInvoice = false,
+            ClassifiedManually = true
         };
 
         var result = doc.ToSearchResult();
 
         Assert.Equal("Telekom", result.MatchedRule);
+        Assert.False(result.IsInvoice);
+        Assert.True(result.ClassifiedManually);
         Assert.Equal(1, result.AccountId);
         Assert.Equal(42u, result.Uid);
         Assert.Equal("sender@example.com", result.From);
@@ -91,5 +95,13 @@ public class CachedDocumentTests
         Assert.Null(result.InvoiceIssuer);
         Assert.Null(result.ExportedDate);
         Assert.False(result.IsExcluded);
+    }
+
+    [Fact]
+    public void WhenToSearchResultCalledThenFolderIsMapped()
+    {
+        var result = new CachedDocument { Folder = "Archiv/Rechnungen" }.ToSearchResult();
+
+        Assert.Equal("Archiv/Rechnungen", result.Folder);
     }
 }

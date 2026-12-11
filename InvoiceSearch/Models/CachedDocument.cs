@@ -6,6 +6,7 @@ namespace InvoiceSearch.Models;
 public sealed record CachedDocument
 {
     public int AccountId { get; init; }
+    public string Folder { get; init; } = EmailAccount.DefaultFolder;
     public uint Uid { get; init; }
     public string AttachmentName { get; init; } = string.Empty;
     public string DocumentText { get; init; } = string.Empty;
@@ -19,6 +20,8 @@ public sealed record CachedDocument
     public bool IsExcluded { get; init; }
     public DateTime? ExportedDate { get; init; }
     public string? MatchedRule { get; init; }
+    public bool IsInvoice { get; init; } = true;
+    public bool ClassifiedManually { get; init; }
 
     /// <summary>
     /// Converts this cached document to a display DTO for the DataGrid.
@@ -26,6 +29,7 @@ public sealed record CachedDocument
     public InvoiceSearchResult ToSearchResult() => new()
     {
         AccountId = AccountId,
+        Folder = Folder,
         Uid = Uid,
         From = From,
         ReceivedDate = ReceivedDate,
@@ -37,6 +41,8 @@ public sealed record CachedDocument
         IsExcluded = IsExcluded,
         ExportedDate = ExportedDate,
         MatchedRule = MatchedRule,
+        IsInvoice = IsInvoice,
+        ClassifiedManually = ClassifiedManually,
         DocumentText = DocumentText
     };
 }

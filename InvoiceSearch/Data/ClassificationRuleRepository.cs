@@ -1,4 +1,3 @@
-using System.IO;
 using InvoiceSearch.Models;
 using Microsoft.Data.Sqlite;
 
@@ -14,13 +13,7 @@ public sealed class ClassificationRuleRepository : IDisposable
 
     public ClassificationRuleRepository()
     {
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var folder = Path.Combine(appData, "InvoiceSearch");
-        Directory.CreateDirectory(folder);
-
-        var dbPath = Path.Combine(folder, "accounts.db");
-        _connection = new SqliteConnection($"Data Source={dbPath}");
-        _connection.Open();
+        _connection = SqliteDatabase.OpenDefault();
         _ownsConnection = true;
         EnsureSchema();
     }

@@ -127,7 +127,7 @@ public class AccountRepositoryTests : IDisposable
     [Fact]
     public void WhenNoSearchStateThenGetLastSearchedUidReturnsNull()
     {
-        var uid = _repo.GetLastSearchedUid(1);
+        var uid = _repo.GetLastSearchedUid(1, "INBOX");
 
         Assert.Null(uid);
     }
@@ -137,9 +137,9 @@ public class AccountRepositoryTests : IDisposable
     {
         _repo.Add(CreateAccount());
         var id = _repo.GetAll()[0].Id;
-        _repo.SetLastSearchedUid(id, 42);
+        _repo.SetLastSearchedUid(id, "INBOX", 42);
 
-        var uid = _repo.GetLastSearchedUid(id);
+        var uid = _repo.GetLastSearchedUid(id, "INBOX");
 
         Assert.Equal(42u, uid);
     }
@@ -149,10 +149,10 @@ public class AccountRepositoryTests : IDisposable
     {
         _repo.Add(CreateAccount());
         var id = _repo.GetAll()[0].Id;
-        _repo.SetLastSearchedUid(id, 10);
-        _repo.SetLastSearchedUid(id, 50);
+        _repo.SetLastSearchedUid(id, "INBOX", 10);
+        _repo.SetLastSearchedUid(id, "INBOX", 50);
 
-        var uid = _repo.GetLastSearchedUid(id);
+        var uid = _repo.GetLastSearchedUid(id, "INBOX");
 
         Assert.Equal(50u, uid);
     }
@@ -160,7 +160,7 @@ public class AccountRepositoryTests : IDisposable
     [Fact]
     public void WhenNoUidValidityThenGetUidValidityReturnsNull()
     {
-        var validity = _repo.GetUidValidity(1);
+        var validity = _repo.GetUidValidity(1, "INBOX");
 
         Assert.Null(validity);
     }
@@ -170,9 +170,9 @@ public class AccountRepositoryTests : IDisposable
     {
         _repo.Add(CreateAccount());
         var id = _repo.GetAll()[0].Id;
-        _repo.SetUidValidity(id, 12345);
+        _repo.SetUidValidity(id, "INBOX", 12345);
 
-        var validity = _repo.GetUidValidity(id);
+        var validity = _repo.GetUidValidity(id, "INBOX");
 
         Assert.Equal(12345u, validity);
     }
@@ -182,10 +182,10 @@ public class AccountRepositoryTests : IDisposable
     {
         _repo.Add(CreateAccount());
         var id = _repo.GetAll()[0].Id;
-        _repo.SetUidValidity(id, 100);
-        _repo.SetUidValidity(id, 200);
+        _repo.SetUidValidity(id, "INBOX", 100);
+        _repo.SetUidValidity(id, "INBOX", 200);
 
-        var validity = _repo.GetUidValidity(id);
+        var validity = _repo.GetUidValidity(id, "INBOX");
 
         Assert.Equal(200u, validity);
     }
@@ -194,5 +194,113 @@ public class AccountRepositoryTests : IDisposable
     public void WhenConstructorCalledWithNullConnectionThenThrowsArgumentNullException()
     {
         Assert.Throws<ArgumentNullException>(() => new AccountRepository(null!));
+    }
+
+    [Fact]
+    public void WhenAccountHasNoFoldersChosenThenInboxIsDefault()
+    {
+        _repo.Add(CreateAccount() with { Folders = [] });
+
+        Assert.Equal(["INBOX"], _repo.GetAll()[0].Folders);
+    }
+
+    [Fact]
+    public void WhenFoldersAreSavedThenGetAllReturnsThem()
+    {
+        _repo.Add(CreateAccount() with { Folders = ["INBOX", "Archiv/Rechnungen"] });
+
+        Assert.Equal(["Archiv/Rechnungen", "INBOX"], _repo.GetAll()[0].Folders.OrderBy(f => f, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void WhenFoldersAreUpdatedThenOldSelectionIsReplaced()
+    {
+        _repo.Add(CreateAccount() with { Folders = ["INBOX", "Archiv"] });
+        var saved = _repo.GetAll()[0];
+
+        _repo.Update(saved with { Folders = ["Regeln"] });
+
+        Assert.Equal(["Regeln"], _repo.GetAll()[0].Folders);
+    }
+
+    [Fact]
+    public void WhenAccountIsDeletedThenFolderRowsAreRemoved()
+    {
+        _repo.Add(CreateAccount() with { Folders = ["INBOX", "Archiv"] });
+        var id = _repo.GetAll()[0].Id;
+        _repo.SetLastSearchedUid(id, "Archiv", 5);
+
+        _repo.Delete(id);
+
+        Assert.Equal(0L, Count("AccountFolders"));
+        Assert.Equal(0L, Count("FolderSearchState"));
+    }
+
+    [Fact]
+    public void WhenSearchStateIsSetPerFolderThenFoldersAreIndependent()
+    {
+        _repo.Add(CreateAccount());
+        var id = _repo.GetAll()[0].Id;
+
+        _repo.SetLastSearchedUid(id, "INBOX", 10);
+        _repo.SetLastSearchedUid(id, "Archiv", 99);
+        _repo.SetUidValidity(id, "Archiv", 7);
+
+        Assert.Equal(10u, _repo.GetLastSearchedUid(id, "INBOX"));
+        Assert.Equal(99u, _repo.GetLastSearchedUid(id, "Archiv"));
+        Assert.Null(_repo.GetUidValidity(id, "INBOX"));
+        Assert.Equal(7u, _repo.GetUidValidity(id, "Archiv"));
+        Assert.Null(_repo.GetLastSearchedUid(id, "Anderer"));
+    }
+
+    [Fact]
+    public void WhenDatabaseHasPerAccountSearchStateThenItBecomesTheInboxState()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = """
+                CREATE TABLE EmailAccounts (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    DisplayName TEXT NOT NULL,
+                    EmailAddress TEXT NOT NULL,
+                    ImapServer TEXT NOT NULL,
+                    ImapPort INTEGER NOT NULL DEFAULT 993,
+                    UseSsl INTEGER NOT NULL DEFAULT 1,
+                    Username TEXT NOT NULL,
+                    EncryptedPassword BLOB NOT NULL
+                );
+                CREATE TABLE SearchState (
+                    AccountId INTEGER PRIMARY KEY,
+                    LastSearchedUid INTEGER NOT NULL DEFAULT 0,
+                    UidValidity INTEGER NOT NULL DEFAULT 0,
+                    FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
+                );
+                INSERT INTO EmailAccounts (Id, DisplayName, EmailAddress, ImapServer, Username, EncryptedPassword)
+                VALUES (1, 'Alt', 'a@example.com', 'imap.example.com', 'user', X'01');
+                INSERT INTO SearchState (AccountId, LastSearchedUid, UidValidity) VALUES (1, 123, 456);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using var repo = new AccountRepository(connection);
+
+        Assert.Equal(123u, repo.GetLastSearchedUid(1, "INBOX"));
+        Assert.Equal(456u, repo.GetUidValidity(1, "INBOX"));
+        Assert.Null(repo.GetLastSearchedUid(1, "Archiv"));
+        Assert.Equal(["INBOX"], repo.GetAll()[0].Folders);
+
+        // A second start must not overwrite newer state with the old per-account value.
+        repo.SetLastSearchedUid(1, "INBOX", 200);
+        using var again = new AccountRepository(connection);
+        Assert.Equal(200u, again.GetLastSearchedUid(1, "INBOX"));
+    }
+
+    private long Count(string table)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = $"SELECT COUNT(*) FROM {table}";
+        return (long)cmd.ExecuteScalar()!;
     }
 }

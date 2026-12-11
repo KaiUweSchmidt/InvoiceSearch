@@ -7,6 +7,7 @@ using System.Windows.Data;
 using InvoiceSearch.Data;
 using InvoiceSearch.Models;
 using InvoiceSearch.Services;
+using MailKit;
 
 namespace InvoiceSearch;
 
@@ -40,6 +41,7 @@ public partial class MainWindow : Window
     private bool FilterResult(object obj)
     {
         if (obj is not InvoiceSearchResult result) return false;
+        if (ShowNonInvoicesBox.IsChecked != true && !result.IsInvoice) return false;
         if (HideExcludedBox.IsChecked == true && result.IsExcluded) return false;
         if (HideExportedBox.IsChecked == true && result.ExportedDate.HasValue) return false;
         return true;
@@ -57,9 +59,50 @@ public partial class MainWindow : Window
 
         if (_results.Count > 0)
         {
-            StatusText.Text = $"{_results.Count} Rechnung(en) aus Cache geladen.";
+            var others = _results.Count - InvoiceCount;
+            StatusText.Text = others == 0
+                ? $"{InvoiceCount} Rechnung(en) aus Cache geladen."
+                : $"{InvoiceCount} Rechnung(en) und {others} weitere(s) Dokument(e) aus Cache geladen.";
             UpdateButtonStates();
         }
+    }
+
+    private int InvoiceCount => _results.Count(r => r.IsInvoice);
+
+    private static string SkippedSummary(int uncheckedCount, int withoutText)
+    {
+        var parts = new List<string>();
+        if (uncheckedCount > 0)
+            parts.Add($"{uncheckedCount} Anhang/Anhänge nicht geprüft");
+        if (withoutText > 0)
+            parts.Add($"{withoutText} PDF(s) ohne Text übersprungen");
+        return parts.Count == 0 ? string.Empty : $" {string.Join(", ", parts)}.";
+    }
+
+    private void AddOrReplaceResult(InvoiceSearchResult result)
+    {
+        for (var i = 0; i < _results.Count; i++)
+        {
+            var existing = _results[i];
+            if (existing.AccountId == result.AccountId && existing.Folder == result.Folder && existing.Uid == result.Uid
+                && existing.AttachmentName == result.AttachmentName)
+            {
+                _results[i] = result;
+                return;
+            }
+        }
+
+        _results.Add(result);
+    }
+
+    private static void ShowClassifierUnavailable(ClassifierUnavailableException ex, string action)
+    {
+        MessageBox.Show(
+            $"Der Klassifizierer (Ollama) ist nicht erreichbar oder antwortet nicht:\n{ex.InnerException?.Message}\n\n" +
+            $"{action} wurde abgebrochen. Bitte prüfen, ob Ollama läuft (http://localhost:11434).",
+            "Klassifizierer nicht erreichbar",
+            MessageBoxButton.OK,
+            MessageBoxImage.Error);
     }
 
     private async void OnSearchClick(object sender, RoutedEventArgs e)
@@ -85,53 +128,94 @@ public partial class MainWindow : Window
         using var cacheRepo = new DocumentCacheRepository();
         using var ruleRepo = new ClassificationRuleRepository();
         var rules = ruleRepo.GetAll();
+        var uncheckedCount = 0;
+        var pdfsWithoutText = 0;
+        var missingFolders = new List<string>();
 
         try
         {
             foreach (var account in accounts)
             {
-                var lastUid = accountRepo.GetLastSearchedUid(account.Id);
-                var uidValidity = accountRepo.GetUidValidity(account.Id);
-                var searchService = new MailSearchService();
+                foreach (var folder in account.Folders)
+                {
+                    var lastUid = accountRepo.GetLastSearchedUid(account.Id, folder);
+                    var uidValidity = accountRepo.GetUidValidity(account.Id, folder);
+                    var searchService = new MailSearchService();
+                    var cacheInvalidated = false;
 
-                try
-                {
-                    await foreach (var doc in searchService.SearchAccountAsync(
-                        account, classifier, rules, lastUid, uidValidity, progress, _cts.Token))
+                    // Must run before the first document of this search is saved, otherwise it would delete it.
+                    void InvalidateCacheIfUidValidityChanged()
                     {
-                        cacheRepo.SaveCachedDocument(doc);
-                        _results.Add(doc.ToSearchResult());
-                    }
-                }
-                finally
-                {
-                    if (searchService.UidValidityChanged)
-                    {
-                        cacheRepo.InvalidateCache(account.Id);
+                        if (!searchService.UidValidityChanged || cacheInvalidated)
+                            return;
+
+                        cacheRepo.InvalidateCache(account.Id, folder);
                         for (var i = _results.Count - 1; i >= 0; i--)
                         {
-                            if (_results[i].AccountId == account.Id)
+                            if (_results[i].AccountId == account.Id && _results[i].Folder == folder)
                                 _results.RemoveAt(i);
                         }
+
+                        cacheInvalidated = true;
                     }
 
-                    if (searchService.LastProcessedUid.HasValue)
+                    try
                     {
-                        accountRepo.SetLastSearchedUid(account.Id, searchService.LastProcessedUid.Value);
+                        await foreach (var doc in searchService.SearchAccountAsync(
+                            account, folder, classifier, rules, lastUid, uidValidity, progress, _cts.Token))
+                        {
+                            InvalidateCacheIfUidValidityChanged();
+                            cacheRepo.SaveCachedDocument(doc);
+                            AddOrReplaceResult(doc.ToSearchResult());
+                        }
                     }
-
-                    if (searchService.UidValidity.HasValue)
+                    catch (FolderNotFoundException)
                     {
-                        accountRepo.SetUidValidity(account.Id, searchService.UidValidity.Value);
+                        missingFolders.Add($"{account.DisplayName}: {folder}");
+                    }
+                    finally
+                    {
+                        uncheckedCount += searchService.UncheckedAttachments;
+                        pdfsWithoutText += searchService.PdfsWithoutText;
+                        InvalidateCacheIfUidValidityChanged();
+
+                        // Only emails whose attachments were all processed count; with a new UidValidity
+                        // the old UID is meaningless, so start from scratch if nothing was completed.
+                        if (searchService.LastProcessedUid.HasValue)
+                        {
+                            accountRepo.SetLastSearchedUid(account.Id, folder, searchService.LastProcessedUid.Value);
+                        }
+                        else if (searchService.UidValidityChanged)
+                        {
+                            accountRepo.SetLastSearchedUid(account.Id, folder, 0);
+                        }
+
+                        if (searchService.UidValidity.HasValue)
+                        {
+                            accountRepo.SetUidValidity(account.Id, folder, searchService.UidValidity.Value);
+                        }
                     }
                 }
             }
 
-            StatusText.Text = $"Suche abgeschlossen – {_results.Count} Rechnung(en) gefunden.";
+            StatusText.Text = $"Suche abgeschlossen – {InvoiceCount} Rechnung(en) gefunden."
+                + SkippedSummary(uncheckedCount, pdfsWithoutText);
+
+            if (missingFolders.Count > 0)
+            {
+                StatusText.Text += $" Ordner nicht gefunden: {string.Join(", ", missingFolders)}.";
+            }
         }
         catch (OperationCanceledException)
         {
-            StatusText.Text = $"Suche abgebrochen – {_results.Count} Rechnung(en) bisher gefunden.";
+            StatusText.Text = $"Suche abgebrochen – {InvoiceCount} Rechnung(en) bisher gefunden."
+                + SkippedSummary(uncheckedCount, pdfsWithoutText);
+        }
+        catch (ClassifierUnavailableException ex)
+        {
+            ShowClassifierUnavailable(ex, "Die Suche");
+            StatusText.Text = "Suche abgebrochen – Klassifizierer nicht erreichbar. "
+                + "Nicht geprüfte E-Mails werden bei der nächsten Suche erneut verarbeitet.";
         }
         catch (Exception ex)
         {
@@ -158,70 +242,49 @@ public partial class MainWindow : Window
         _cts = new CancellationTokenSource();
         SetSearchingState(true);
 
-        var classifier = new ClassificationService();
         using var cacheRepo = new DocumentCacheRepository();
         using var ruleRepo = new ClassificationRuleRepository();
+        var reclassifier = new DocumentReclassifier(new ClassificationService(), cacheRepo);
         var rules = ruleRepo.GetAll();
-        var currentResults = _results.ToList();
+        var toReclassify = _results.Where(r => !r.ClassifiedManually).ToList();
+        var uncheckedCount = 0;
+        var withoutText = 0;
 
         try
         {
-            _results.Clear();
-            var total = currentResults.Count;
+            var total = toReclassify.Count;
 
             for (var i = 0; i < total; i++)
             {
-                var result = currentResults[i];
+                var result = toReclassify[i];
                 _cts.Token.ThrowIfCancellationRequested();
                 StatusText.Text = $"Klassifiziere \"{result.AttachmentName}\" neu ({i + 1}/{total})...";
 
-                var documentText = cacheRepo.GetDocumentText(
-                    result.AccountId, result.Uid, result.AttachmentName);
-
-                if (string.IsNullOrWhiteSpace(documentText))
+                var outcome = await reclassifier.ReclassifyAsync(result, rules, _cts.Token);
+                switch (outcome.Outcome)
                 {
-                    _results.Add(result);
-                    continue;
+                    case DocumentReclassifier.Outcome.NoText:
+                        withoutText++;
+                        break;
+                    case DocumentReclassifier.Outcome.Unchecked:
+                        uncheckedCount++;
+                        break;
+                    case DocumentReclassifier.Outcome.Updated:
+                        AddOrReplaceResult(outcome.Updated!);
+                        break;
                 }
-
-                InvoiceAnalysis? analysis = null;
-                try
-                {
-                    analysis = await classifier.AnalyzeDocumentAsync(
-                        new ClassificationInput(documentText, result.From, result.Subject, result.AttachmentName),
-                        rules, _cts.Token);
-                }
-                catch
-                {
-                    _results.Add(result);
-                    continue;
-                }
-
-                if (analysis is not { IsInvoice: true })
-                {
-                    cacheRepo.RemoveCachedDocument(result.AccountId, result.Uid, result.AttachmentName);
-                    continue;
-                }
-
-                var updated = result with
-                {
-                    InvoiceAmount = analysis.Amount,
-                    InvoiceDate = analysis.InvoiceDate,
-                    InvoiceIssuer = analysis.Issuer,
-                    MatchedRule = analysis.MatchedRule
-                };
-
-                cacheRepo.UpdateClassification(
-                    result.AccountId, result.Uid, result.AttachmentName,
-                    analysis.Amount, analysis.InvoiceDate, analysis.Issuer, analysis.MatchedRule);
-                _results.Add(updated);
             }
-
-            StatusText.Text = $"Neuklassifizierung abgeschlossen – {_results.Count} Rechnung(en).";
+            StatusText.Text = $"Neuklassifizierung abgeschlossen – {InvoiceCount} Rechnung(en)."
+                + SkippedSummary(uncheckedCount, withoutText);
         }
         catch (OperationCanceledException)
         {
-            StatusText.Text = $"Neuklassifizierung abgebrochen – {_results.Count} Rechnung(en) bisher.";
+            StatusText.Text = $"Neuklassifizierung abgebrochen – {InvoiceCount} Rechnung(en) bisher.";
+        }
+        catch (ClassifierUnavailableException ex)
+        {
+            ShowClassifierUnavailable(ex, "Die Neuklassifizierung");
+            StatusText.Text = "Neuklassifizierung abgebrochen – Klassifizierer nicht erreichbar.";
         }
         catch (Exception ex)
         {
@@ -259,12 +322,12 @@ public partial class MainWindow : Window
         var failed = new List<string>();
 
         var toExport = _results
-            .Where(r => !r.IsExcluded && !r.ExportedDate.HasValue)
+            .Where(r => r.IsInvoice && !r.IsExcluded && !r.ExportedDate.HasValue)
             .ToList();
 
         foreach (var result in toExport)
         {
-            var data = cacheRepo.GetAttachmentData(result.AccountId, result.Uid, result.AttachmentName);
+            var data = cacheRepo.GetAttachmentData(result.AccountId, result.Folder, result.Uid, result.AttachmentName);
             if (data is null || data.Length == 0)
                 continue;
 
@@ -278,7 +341,7 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            cacheRepo.SetExportedDate(result.AccountId, result.Uid, result.AttachmentName, exportTime);
+            cacheRepo.SetExportedDate(result.AccountId, result.Folder, result.Uid, result.AttachmentName, exportTime);
 
             var index = _results.IndexOf(result);
             if (index >= 0)
@@ -322,7 +385,7 @@ public partial class MainWindow : Window
         using var cacheRepo = new DocumentCacheRepository();
         foreach (var result in selected)
         {
-            cacheRepo.SetExcluded(result.AccountId, result.Uid, result.AttachmentName, exclude);
+            cacheRepo.SetExcluded(result.AccountId, result.Folder, result.Uid, result.AttachmentName, exclude);
 
             var index = _results.IndexOf(result);
             if (index >= 0)
@@ -335,6 +398,29 @@ public partial class MainWindow : Window
         StatusText.Text = exclude
             ? $"{selected.Count} Dokument(e) ausgeschlossen."
             : $"{selected.Count} Dokument(e) eingeschlossen.";
+    }
+
+    private void OnMarkInvoiceClick(object sender, RoutedEventArgs e) => SetSelectedInvoice(true);
+
+    private void OnMarkNoInvoiceClick(object sender, RoutedEventArgs e) => SetSelectedInvoice(false);
+
+    private void SetSelectedInvoice(bool isInvoice)
+    {
+        var selected = ResultsGrid.SelectedItems.Cast<InvoiceSearchResult>().ToList();
+        if (selected.Count == 0)
+            return;
+
+        using var cacheRepo = new DocumentCacheRepository();
+        foreach (var result in selected)
+        {
+            cacheRepo.SetClassifiedManually(result.AccountId, result.Folder, result.Uid, result.AttachmentName, isInvoice);
+            AddOrReplaceResult(result with { IsInvoice = isInvoice, ClassifiedManually = true });
+        }
+
+        _view.Refresh();
+        StatusText.Text = isInvoice
+            ? $"{selected.Count} Dokument(e) als Rechnung markiert."
+            : $"{selected.Count} Dokument(e) als keine Rechnung markiert.";
     }
 
     private void OnOpenAttachmentClick(object sender, RoutedEventArgs e)
@@ -354,7 +440,7 @@ public partial class MainWindow : Window
         }
 
         using var cacheRepo = new DocumentCacheRepository();
-        var data = cacheRepo.GetAttachmentData(result.AccountId, result.Uid, result.AttachmentName);
+        var data = cacheRepo.GetAttachmentData(result.AccountId, result.Folder, result.Uid, result.AttachmentName);
 
         if (data is null || data.Length == 0)
         {
@@ -399,7 +485,11 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
-    private void OnFilterChanged(object sender, RoutedEventArgs e) => _view.Refresh();
+    private void OnFilterChanged(object sender, RoutedEventArgs e)
+    {
+        InvoiceColumn.Visibility = ShowNonInvoicesBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        _view.Refresh();
+    }
 
     private void OnCancelClick(object sender, RoutedEventArgs e) => _cts?.Cancel();
 

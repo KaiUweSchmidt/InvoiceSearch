@@ -10,7 +10,7 @@ public static class PdfTextExtractor
 {
     /// <summary>
     /// Extracts all text from a PDF document.
-    /// Returns an empty string if extraction fails or the PDF contains no text.
+    /// Returns an empty string if the PDF contains no text; throws if the PDF is broken.
     /// </summary>
     public static string ExtractText(byte[] pdfData)
     {

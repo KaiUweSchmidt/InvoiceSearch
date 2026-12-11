@@ -1,4 +1,3 @@
-using System.IO;
 using InvoiceSearch.Models;
 using Microsoft.Data.Sqlite;
 
@@ -14,13 +13,7 @@ public sealed class AccountRepository : IDisposable
 
     public AccountRepository()
     {
-        var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var folder = Path.Combine(appData, "InvoiceSearch");
-        Directory.CreateDirectory(folder);
-
-        var dbPath = Path.Combine(folder, "accounts.db");
-        _connection = new SqliteConnection($"Data Source={dbPath}");
-        _connection.Open();
+        _connection = SqliteDatabase.OpenDefault();
         _ownsConnection = true;
         EnsureSchema();
     }
@@ -55,8 +48,47 @@ public sealed class AccountRepository : IDisposable
                 LastSearchedUid INTEGER NOT NULL DEFAULT 0,
                 UidValidity INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS AccountFolders (
+                AccountId INTEGER NOT NULL,
+                Folder TEXT NOT NULL,
+                PRIMARY KEY (AccountId, Folder),
+                FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
             )
             """;
+        cmd.ExecuteNonQuery();
+
+        MigrateSearchStatePerFolder();
+    }
+
+    /// <summary>
+    /// The search state used to be stored per account, which only ever searched the INBOX. When the
+    /// per-folder table is created for the first time, the old state becomes the state of the INBOX.
+    /// The old table is kept untouched.
+    /// </summary>
+    private void MigrateSearchStatePerFolder()
+    {
+        using (var check = _connection.CreateCommand())
+        {
+            check.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'FolderSearchState'";
+            if ((long)check.ExecuteScalar()! > 0)
+                return;
+        }
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE FolderSearchState (
+                AccountId INTEGER NOT NULL,
+                Folder TEXT NOT NULL,
+                LastSearchedUid INTEGER NOT NULL DEFAULT 0,
+                UidValidity INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (AccountId, Folder),
+                FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
+            );
+            INSERT INTO FolderSearchState (AccountId, Folder, LastSearchedUid, UidValidity)
+            SELECT AccountId, @inbox, LastSearchedUid, UidValidity FROM SearchState
+            """;
+        cmd.Parameters.AddWithValue("@inbox", EmailAccount.DefaultFolder);
         cmd.ExecuteNonQuery();
     }
 
@@ -88,8 +120,47 @@ public sealed class AccountRepository : IDisposable
                 EncryptedPassword = (byte[])reader[7]
             });
         }
+        reader.Close();
 
-        return accounts;
+        var folders = GetFoldersByAccount();
+        return [.. accounts.Select(a => folders.TryGetValue(a.Id, out var list) ? a with { Folders = list } : a)];
+    }
+
+    private Dictionary<int, List<string>> GetFoldersByAccount()
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT AccountId, Folder FROM AccountFolders ORDER BY Folder";
+
+        var result = new Dictionary<int, List<string>>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            var id = reader.GetInt32(0);
+            if (!result.TryGetValue(id, out var list))
+                result[id] = list = [];
+            list.Add(reader.GetString(1));
+        }
+
+        return result;
+    }
+
+    private void ReplaceFolders(int accountId, IReadOnlyList<string> folders)
+    {
+        using (var delete = _connection.CreateCommand())
+        {
+            delete.CommandText = "DELETE FROM AccountFolders WHERE AccountId = @accountId";
+            delete.Parameters.AddWithValue("@accountId", accountId);
+            delete.ExecuteNonQuery();
+        }
+
+        foreach (var folder in folders.Where(f => !string.IsNullOrWhiteSpace(f)).Distinct())
+        {
+            using var insert = _connection.CreateCommand();
+            insert.CommandText = "INSERT INTO AccountFolders (AccountId, Folder) VALUES (@accountId, @folder)";
+            insert.Parameters.AddWithValue("@accountId", accountId);
+            insert.Parameters.AddWithValue("@folder", folder);
+            insert.ExecuteNonQuery();
+        }
     }
 
     /// <summary>
@@ -106,6 +177,10 @@ public sealed class AccountRepository : IDisposable
             """;
         AddAccountParameters(cmd, account);
         cmd.ExecuteNonQuery();
+
+        using var idCmd = _connection.CreateCommand();
+        idCmd.CommandText = "SELECT last_insert_rowid()";
+        ReplaceFolders((int)(long)idCmd.ExecuteScalar()!, account.Folders);
     }
 
     /// <summary>
@@ -130,10 +205,12 @@ public sealed class AccountRepository : IDisposable
         cmd.Parameters.AddWithValue("@id", account.Id);
         AddAccountParameters(cmd, account);
         cmd.ExecuteNonQuery();
+
+        ReplaceFolders(account.Id, account.Folders);
     }
 
     /// <summary>
-    /// Deletes an email account and its search state by Id.
+    /// Deletes an email account with its folders, search states and cached documents by Id.
     /// </summary>
     public void Delete(int id)
     {
@@ -142,10 +219,13 @@ public sealed class AccountRepository : IDisposable
         deleteCache.Parameters.AddWithValue("@id", id);
         deleteCache.ExecuteNonQuery();
 
-        using var deleteState = _connection.CreateCommand();
-        deleteState.CommandText = "DELETE FROM SearchState WHERE AccountId = @id";
-        deleteState.Parameters.AddWithValue("@id", id);
-        deleteState.ExecuteNonQuery();
+        foreach (var table in new[] { "SearchState", "FolderSearchState", "AccountFolders" })
+        {
+            using var deleteState = _connection.CreateCommand();
+            deleteState.CommandText = $"DELETE FROM {table} WHERE AccountId = @id";
+            deleteState.Parameters.AddWithValue("@id", id);
+            deleteState.ExecuteNonQuery();
+        }
 
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = "DELETE FROM EmailAccounts WHERE Id = @id";
@@ -154,57 +234,61 @@ public sealed class AccountRepository : IDisposable
     }
 
     /// <summary>
-    /// Returns the last processed IMAP UID for the given account, or <c>null</c> if no search has been recorded.
+    /// Returns the last processed IMAP UID of a folder, or <c>null</c> if no search has been recorded.
     /// </summary>
-    public uint? GetLastSearchedUid(int accountId)
+    public uint? GetLastSearchedUid(int accountId, string folder)
     {
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "SELECT LastSearchedUid FROM SearchState WHERE AccountId = @accountId";
+        cmd.CommandText = "SELECT LastSearchedUid FROM FolderSearchState WHERE AccountId = @accountId AND Folder = @folder";
         cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
         var result = cmd.ExecuteScalar();
         return result is long uid ? (uint)uid : null;
     }
 
     /// <summary>
-    /// Stores the last processed IMAP UID for the given account (upsert).
+    /// Stores the last processed IMAP UID of a folder (upsert).
     /// </summary>
-    public void SetLastSearchedUid(int accountId, uint uid)
+    public void SetLastSearchedUid(int accountId, string folder, uint uid)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO SearchState (AccountId, LastSearchedUid, UidValidity)
-            VALUES (@accountId, @uid, 0)
-            ON CONFLICT(AccountId) DO UPDATE SET LastSearchedUid = @uid
+            INSERT INTO FolderSearchState (AccountId, Folder, LastSearchedUid, UidValidity)
+            VALUES (@accountId, @folder, @uid, 0)
+            ON CONFLICT(AccountId, Folder) DO UPDATE SET LastSearchedUid = @uid
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
         cmd.Parameters.AddWithValue("@uid", (long)uid);
         cmd.ExecuteNonQuery();
     }
 
     /// <summary>
-    /// Returns the stored UidValidity for the given account, or <c>null</c> if not set.
+    /// Returns the stored UidValidity of a folder, or <c>null</c> if not set.
     /// </summary>
-    public uint? GetUidValidity(int accountId)
+    public uint? GetUidValidity(int accountId, string folder)
     {
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "SELECT UidValidity FROM SearchState WHERE AccountId = @accountId";
+        cmd.CommandText = "SELECT UidValidity FROM FolderSearchState WHERE AccountId = @accountId AND Folder = @folder";
         cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
         var result = cmd.ExecuteScalar();
         return result is long val and > 0 ? (uint)val : null;
     }
 
     /// <summary>
-    /// Stores the UidValidity for the given account (upsert).
+    /// Stores the UidValidity of a folder (upsert).
     /// </summary>
-    public void SetUidValidity(int accountId, uint uidValidity)
+    public void SetUidValidity(int accountId, string folder, uint uidValidity)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO SearchState (AccountId, LastSearchedUid, UidValidity)
-            VALUES (@accountId, 0, @uidValidity)
-            ON CONFLICT(AccountId) DO UPDATE SET UidValidity = @uidValidity
+            INSERT INTO FolderSearchState (AccountId, Folder, LastSearchedUid, UidValidity)
+            VALUES (@accountId, @folder, 0, @uidValidity)
+            ON CONFLICT(AccountId, Folder) DO UPDATE SET UidValidity = @uidValidity
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
         cmd.Parameters.AddWithValue("@uidValidity", (long)uidValidity);
         cmd.ExecuteNonQuery();
     }
