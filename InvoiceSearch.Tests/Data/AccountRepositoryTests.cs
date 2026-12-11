@@ -127,7 +127,7 @@ public class AccountRepositoryTests : IDisposable
     [Fact]
     public void WhenNoSearchStateThenGetLastSearchedUidReturnsNull()
     {
-        var uid = _repo.GetLastSearchedUid(1);
+        var uid = _repo.GetLastSearchedUid(1, "INBOX");
 
         Assert.Null(uid);
     }
@@ -137,9 +137,9 @@ public class AccountRepositoryTests : IDisposable
     {
         _repo.Add(CreateAccount());
         var id = _repo.GetAll()[0].Id;
-        _repo.SetLastSearchedUid(id, 42);
+        _repo.SetLastSearchedUid(id, "INBOX", 42);
 
-        var uid = _repo.GetLastSearchedUid(id);
+        var uid = _repo.GetLastSearchedUid(id, "INBOX");
 
         Assert.Equal(42u, uid);
     }
@@ -149,10 +149,10 @@ public class AccountRepositoryTests : IDisposable
     {
         _repo.Add(CreateAccount());
         var id = _repo.GetAll()[0].Id;
-        _repo.SetLastSearchedUid(id, 10);
-        _repo.SetLastSearchedUid(id, 50);
+        _repo.SetLastSearchedUid(id, "INBOX", 10);
+        _repo.SetLastSearchedUid(id, "INBOX", 50);
 
-        var uid = _repo.GetLastSearchedUid(id);
+        var uid = _repo.GetLastSearchedUid(id, "INBOX");
 
         Assert.Equal(50u, uid);
     }
@@ -160,7 +160,7 @@ public class AccountRepositoryTests : IDisposable
     [Fact]
     public void WhenNoUidValidityThenGetUidValidityReturnsNull()
     {
-        var validity = _repo.GetUidValidity(1);
+        var validity = _repo.GetUidValidity(1, "INBOX");
 
         Assert.Null(validity);
     }
@@ -170,9 +170,9 @@ public class AccountRepositoryTests : IDisposable
     {
         _repo.Add(CreateAccount());
         var id = _repo.GetAll()[0].Id;
-        _repo.SetUidValidity(id, 12345);
+        _repo.SetUidValidity(id, "INBOX", 12345);
 
-        var validity = _repo.GetUidValidity(id);
+        var validity = _repo.GetUidValidity(id, "INBOX");
 
         Assert.Equal(12345u, validity);
     }
@@ -182,10 +182,10 @@ public class AccountRepositoryTests : IDisposable
     {
         _repo.Add(CreateAccount());
         var id = _repo.GetAll()[0].Id;
-        _repo.SetUidValidity(id, 100);
-        _repo.SetUidValidity(id, 200);
+        _repo.SetUidValidity(id, "INBOX", 100);
+        _repo.SetUidValidity(id, "INBOX", 200);
 
-        var validity = _repo.GetUidValidity(id);
+        var validity = _repo.GetUidValidity(id, "INBOX");
 
         Assert.Equal(200u, validity);
     }
@@ -228,7 +228,7 @@ public class AccountRepositoryTests : IDisposable
     {
         _repo.Add(CreateAccount() with { Folders = ["INBOX", "Archiv"] });
         var id = _repo.GetAll()[0].Id;
-        _repo.SetLastSearchedUid(id, 5, "Archiv");
+        _repo.SetLastSearchedUid(id, "Archiv", 5);
 
         _repo.Delete(id);
 
@@ -242,9 +242,9 @@ public class AccountRepositoryTests : IDisposable
         _repo.Add(CreateAccount());
         var id = _repo.GetAll()[0].Id;
 
-        _repo.SetLastSearchedUid(id, 10, "INBOX");
-        _repo.SetLastSearchedUid(id, 99, "Archiv");
-        _repo.SetUidValidity(id, 7, "Archiv");
+        _repo.SetLastSearchedUid(id, "INBOX", 10);
+        _repo.SetLastSearchedUid(id, "Archiv", 99);
+        _repo.SetUidValidity(id, "Archiv", 7);
 
         Assert.Equal(10u, _repo.GetLastSearchedUid(id, "INBOX"));
         Assert.Equal(99u, _repo.GetLastSearchedUid(id, "Archiv"));
@@ -292,7 +292,7 @@ public class AccountRepositoryTests : IDisposable
         Assert.Equal(["INBOX"], repo.GetAll()[0].Folders);
 
         // A second start must not overwrite newer state with the old per-account value.
-        repo.SetLastSearchedUid(1, 200, "INBOX");
+        repo.SetLastSearchedUid(1, "INBOX", 200);
         using var again = new AccountRepository(connection);
         Assert.Equal(200u, again.GetLastSearchedUid(1, "INBOX"));
     }

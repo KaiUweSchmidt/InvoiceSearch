@@ -102,7 +102,7 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc());
 
-        var text = _repo.GetDocumentText(1, 1, "invoice.pdf");
+        var text = _repo.GetDocumentText(1, "INBOX", 1, "invoice.pdf");
 
         Assert.Equal("Invoice text content", text);
     }
@@ -110,7 +110,7 @@ public class DocumentCacheRepositoryTests : IDisposable
     [Fact]
     public void WhenGetDocumentTextCalledForNonExistentThenReturnsNull()
     {
-        var text = _repo.GetDocumentText(1, 999, "missing.pdf");
+        var text = _repo.GetDocumentText(1, "INBOX", 999, "missing.pdf");
 
         Assert.Null(text);
     }
@@ -120,7 +120,7 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc());
 
-        var data = _repo.GetAttachmentData(1, 1, "invoice.pdf");
+        var data = _repo.GetAttachmentData(1, "INBOX", 1, "invoice.pdf");
 
         Assert.Equal(new byte[] { 0xFF, 0xD8 }, data);
     }
@@ -128,7 +128,7 @@ public class DocumentCacheRepositoryTests : IDisposable
     [Fact]
     public void WhenGetAttachmentDataCalledForNonExistentThenReturnsNull()
     {
-        var data = _repo.GetAttachmentData(1, 999, "missing.pdf");
+        var data = _repo.GetAttachmentData(1, "INBOX", 999, "missing.pdf");
 
         Assert.Null(data);
     }
@@ -138,7 +138,7 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc());
 
-        _repo.UpdateClassification(1, 1, "invoice.pdf", true, 500m, "2025-01-01", "New Issuer", null);
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 500m, "2025-01-01", "New Issuer", null);
         var results = _repo.GetAllCachedResults();
 
         Assert.Equal(500m, results[0].InvoiceAmount);
@@ -151,7 +151,7 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc());
 
-        _repo.UpdateClassification(1, 1, "invoice.pdf", true, null, null, null, null);
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, null, null, null, null);
         var results = _repo.GetAllCachedResults();
 
         Assert.Null(results[0].InvoiceAmount);
@@ -165,7 +165,7 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc());
 
-        _repo.SetExcluded(1, 1, "invoice.pdf", true);
+        _repo.SetExcluded(1, "INBOX", 1, "invoice.pdf", true);
         var results = _repo.GetAllCachedResults();
 
         Assert.True(results[0].IsExcluded);
@@ -175,7 +175,7 @@ public class DocumentCacheRepositoryTests : IDisposable
     public void WhenSetExcludedToFalseCalledThenIsExcludedIsCleared()
     {
         _repo.SaveCachedDocument(CreateDoc() with { IsExcluded = true });
-        _repo.SetExcluded(1, 1, "invoice.pdf", false);
+        _repo.SetExcluded(1, "INBOX", 1, "invoice.pdf", false);
 
         var results = _repo.GetAllCachedResults();
 
@@ -188,7 +188,7 @@ public class DocumentCacheRepositoryTests : IDisposable
         _repo.SaveCachedDocument(CreateDoc());
         var exportDate = new DateTime(2024, 7, 1, 12, 0, 0, DateTimeKind.Utc);
 
-        _repo.SetExportedDate(1, 1, "invoice.pdf", exportDate);
+        _repo.SetExportedDate(1, "INBOX", 1, "invoice.pdf", exportDate);
         var results = _repo.GetAllCachedResults();
 
         Assert.NotNull(results[0].ExportedDate);
@@ -200,7 +200,7 @@ public class DocumentCacheRepositoryTests : IDisposable
         _repo.SaveCachedDocument(CreateDoc(uid: 1));
         _repo.SaveCachedDocument(CreateDoc(uid: 2));
 
-        _repo.InvalidateCache(1);
+        _repo.InvalidateCache(1, "INBOX");
 
         Assert.Empty(_repo.GetAllCachedResults());
     }
@@ -267,10 +267,10 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc() with { MatchedRule = "Alt" });
 
-        _repo.UpdateClassification(1, 1, "invoice.pdf", true, 10m, "2024-01-01", "X", "Neu");
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 10m, "2024-01-01", "X", "Neu");
         Assert.Equal("Neu", _repo.GetAllCachedResults()[0].MatchedRule);
 
-        _repo.UpdateClassification(1, 1, "invoice.pdf", true, 10m, "2024-01-01", "X", null);
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 10m, "2024-01-01", "X", null);
         Assert.Null(_repo.GetAllCachedResults()[0].MatchedRule);
     }
 
@@ -365,7 +365,7 @@ public class DocumentCacheRepositoryTests : IDisposable
         Assert.False(result.ClassifiedManually);
         Assert.True(result.IsExcluded);
         Assert.Equal("Regel", result.MatchedRule);
-        Assert.Equal("Alter Text", repo.GetDocumentText(1, 7, "alt.pdf"));
+        Assert.Equal("Alter Text", repo.GetDocumentText(1, "INBOX", 7, "alt.pdf"));
     }
 
     [Fact]
@@ -378,7 +378,7 @@ public class DocumentCacheRepositoryTests : IDisposable
         Assert.False(result.IsInvoice);
         Assert.False(result.ClassifiedManually);
         Assert.Equal("Werbung", result.MatchedRule);
-        Assert.Equal("Invoice text content", _repo.GetDocumentText(1, 1, "invoice.pdf"));
+        Assert.Equal("Invoice text content", _repo.GetDocumentText(1, "INBOX", 1, "invoice.pdf"));
     }
 
     [Fact]
@@ -386,13 +386,13 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc() with { IsInvoice = false });
 
-        _repo.UpdateClassification(1, 1, "invoice.pdf", true, 12m, "2026-01-01", "Neu GmbH", "Telekom");
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 12m, "2026-01-01", "Neu GmbH", "Telekom");
         var result = Assert.Single(_repo.GetAllCachedResults());
 
         Assert.True(result.IsInvoice);
         Assert.Equal("Telekom", result.MatchedRule);
 
-        _repo.UpdateClassification(1, 1, "invoice.pdf", false, null, null, null, "Werbung");
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", false, null, null, null, "Werbung");
         Assert.False(_repo.GetAllCachedResults()[0].IsInvoice);
     }
 
@@ -403,7 +403,7 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc() with { IsInvoice = !isInvoice });
 
-        _repo.SetClassifiedManually(1, 1, "invoice.pdf", isInvoice);
+        _repo.SetClassifiedManually(1, "INBOX", 1, "invoice.pdf", isInvoice);
         var result = Assert.Single(_repo.GetAllCachedResults());
 
         Assert.Equal(isInvoice, result.IsInvoice);
@@ -414,7 +414,7 @@ public class DocumentCacheRepositoryTests : IDisposable
     public void WhenManuallyClassifiedDocumentIsSavedAgainThenManualDecisionIsKept()
     {
         _repo.SaveCachedDocument(CreateDoc() with { IsInvoice = false });
-        _repo.SetClassifiedManually(1, 1, "invoice.pdf", isInvoice: true);
+        _repo.SetClassifiedManually(1, "INBOX", 1, "invoice.pdf", isInvoice: true);
 
         _repo.SaveCachedDocument(CreateDoc() with { IsInvoice = false, InvoiceIssuer = "Neu" });
         var result = Assert.Single(_repo.GetAllCachedResults());
@@ -444,8 +444,8 @@ public class DocumentCacheRepositoryTests : IDisposable
 
         Assert.Equal(2, results.Count);
         Assert.Contains(results, r => r.Folder == "Archiv");
-        Assert.Equal("inbox", _repo.GetDocumentText(1, 1, "invoice.pdf", "INBOX"));
-        Assert.Equal("archiv", _repo.GetDocumentText(1, 1, "invoice.pdf", "Archiv"));
+        Assert.Equal("inbox", _repo.GetDocumentText(1, "INBOX", 1, "invoice.pdf"));
+        Assert.Equal("archiv", _repo.GetDocumentText(1, "Archiv", 1, "invoice.pdf"));
     }
 
     [Fact]
@@ -454,7 +454,7 @@ public class DocumentCacheRepositoryTests : IDisposable
         _repo.SaveCachedDocument(CreateDoc() with { Folder = "INBOX" });
         _repo.SaveCachedDocument(CreateDoc() with { Folder = "Archiv" });
 
-        _repo.SetExcluded(1, 1, "invoice.pdf", true, "Archiv");
+        _repo.SetExcluded(1, "Archiv", 1, "invoice.pdf", true);
 
         Assert.False(_repo.GetAllCachedResults().Single(r => r.Folder == "INBOX").IsExcluded);
         Assert.True(_repo.GetAllCachedResults().Single(r => r.Folder == "Archiv").IsExcluded);
@@ -525,7 +525,7 @@ public class DocumentCacheRepositoryTests : IDisposable
         Assert.True(migrated.IsExcluded);
         Assert.True(migrated.ClassifiedManually);
         Assert.False(migrated.IsInvoice);
-        Assert.Equal([0x01, 0x02], repo.GetAttachmentData(1, 7, "alt.pdf"));
+        Assert.Equal([0x01, 0x02], repo.GetAttachmentData(1, "INBOX", 7, "alt.pdf"));
 
         repo.SaveCachedDocument(CreateDoc(uid: 7, attachmentName: "alt.pdf") with { Folder = "Archiv" });
         Assert.Equal(2, repo.GetAllCachedResults().Count);

@@ -231,7 +231,7 @@ public sealed class DocumentCacheRepository : IDisposable
     /// <summary>
     /// Returns the document text for offline reclassification.
     /// </summary>
-    public string? GetDocumentText(int accountId, uint uid, string attachmentName, string folder = EmailAccount.DefaultFolder)
+    public string? GetDocumentText(int accountId, string folder, uint uid, string attachmentName)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
@@ -248,7 +248,7 @@ public sealed class DocumentCacheRepository : IDisposable
     /// <summary>
     /// Returns the cached attachment data for export or opening.
     /// </summary>
-    public byte[]? GetAttachmentData(int accountId, uint uid, string attachmentName, string folder = EmailAccount.DefaultFolder)
+    public byte[]? GetAttachmentData(int accountId, string folder, uint uid, string attachmentName)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
@@ -265,9 +265,8 @@ public sealed class DocumentCacheRepository : IDisposable
     /// <summary>
     /// Updates classification fields after reclassification. Callers skip manually classified documents.
     /// </summary>
-    public void UpdateClassification(int accountId, uint uid, string attachmentName,
-        bool isInvoice, decimal? amount, string? invoiceDate, string? issuer, string? matchedRule,
-        string folder = EmailAccount.DefaultFolder)
+    public void UpdateClassification(int accountId, string folder, uint uid, string attachmentName,
+        bool isInvoice, decimal? amount, string? invoiceDate, string? issuer, string? matchedRule)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
@@ -291,8 +290,7 @@ public sealed class DocumentCacheRepository : IDisposable
     /// <summary>
     /// Marks a document manually as invoice or non-invoice; reclassification no longer changes it.
     /// </summary>
-    public void SetClassifiedManually(int accountId, uint uid, string attachmentName, bool isInvoice,
-        string folder = EmailAccount.DefaultFolder)
+    public void SetClassifiedManually(int accountId, string folder, uint uid, string attachmentName, bool isInvoice)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
@@ -310,8 +308,7 @@ public sealed class DocumentCacheRepository : IDisposable
     /// <summary>
     /// Sets the excluded state for a cached document.
     /// </summary>
-    public void SetExcluded(int accountId, uint uid, string attachmentName, bool isExcluded,
-        string folder = EmailAccount.DefaultFolder)
+    public void SetExcluded(int accountId, string folder, uint uid, string attachmentName, bool isExcluded)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
@@ -329,8 +326,7 @@ public sealed class DocumentCacheRepository : IDisposable
     /// <summary>
     /// Records the export timestamp for a document.
     /// </summary>
-    public void SetExportedDate(int accountId, uint uid, string attachmentName, DateTime exportedDate,
-        string folder = EmailAccount.DefaultFolder)
+    public void SetExportedDate(int accountId, string folder, uint uid, string attachmentName, DateTime exportedDate)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
@@ -348,7 +344,7 @@ public sealed class DocumentCacheRepository : IDisposable
     /// <summary>
     /// Invalidates all cached documents of a folder (used when its UidValidity changes).
     /// </summary>
-    public void InvalidateCache(int accountId, string folder = EmailAccount.DefaultFolder)
+    public void InvalidateCache(int accountId, string folder)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = "DELETE FROM CachedDocuments WHERE AccountId = @accountId AND Folder = @folder";
