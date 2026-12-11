@@ -175,10 +175,11 @@ public class AttachmentFileServiceTests : IDisposable
     [InlineData("x.pdf", true)]
     [InlineData("X.PDF", true)]
     [InlineData("x.txt", true)]
-    [InlineData("x.csv", true)]
-    [InlineData("x.html", true)]
-    [InlineData("x.htm", true)]
-    [InlineData("x.xml", true)]
+    [InlineData("X.TXT", true)]
+    [InlineData("x.csv", false)]
+    [InlineData("x.html", false)]
+    [InlineData("x.htm", false)]
+    [InlineData("x.xml", false)]
     [InlineData("x.exe", false)]
     [InlineData("x.pdf.exe", false)]
     [InlineData("x.lnk", false)]
@@ -201,5 +202,70 @@ public class AttachmentFileServiceTests : IDisposable
         Assert.Equal(Path.GetFullPath(_root), Path.GetDirectoryName(Path.GetDirectoryName(first)));
         Assert.Equal("x.pdf", Path.GetFileName(first));
         Assert.Equal("x.pdf", Path.GetFileName(second));
+    }
+
+    [Fact]
+    public void WhenOpenFoldersAreOlderThanLimitThenTheyAreDeleted()
+    {
+        var oldDir = CreateOpenFolder(DateTime.UtcNow.AddDays(-2));
+        var newDir = CreateOpenFolder(DateTime.UtcNow.AddHours(-1));
+
+        AttachmentFileService.DeleteOldOpenFolders(_root, DateTime.UtcNow.AddDays(-1));
+
+        Assert.False(Directory.Exists(oldDir));
+        Assert.True(Directory.Exists(newDir));
+    }
+
+    [Fact]
+    public void WhenOldFolderIsNotAGuidThenItIsKept()
+    {
+        var foreignDir = Path.Combine(_root, "foreign");
+        Directory.CreateDirectory(foreignDir);
+        Directory.SetLastWriteTimeUtc(foreignDir, DateTime.UtcNow.AddDays(-5));
+
+        AttachmentFileService.DeleteOldOpenFolders(_root, DateTime.UtcNow.AddDays(-1));
+
+        Assert.True(Directory.Exists(foreignDir));
+    }
+
+    [Fact]
+    public void WhenOldFolderContainsOpenFileThenCleanupDoesNotThrow()
+    {
+        var lockedDir = CreateOpenFolder(DateTime.UtcNow.AddDays(-2));
+        var deletableDir = CreateOpenFolder(DateTime.UtcNow.AddDays(-2));
+
+        using (new FileStream(Path.Combine(lockedDir, "x.pdf"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            AttachmentFileService.DeleteOldOpenFolders(_root, DateTime.UtcNow.AddDays(-1));
+        }
+
+        Assert.True(Directory.Exists(lockedDir));
+        Assert.False(Directory.Exists(deletableDir));
+    }
+
+    [Fact]
+    public void WhenTempRootDoesNotExistThenCleanupDoesNothing()
+    {
+        AttachmentFileService.DeleteOldOpenFolders(Path.Combine(_root, "missing"), DateTime.UtcNow);
+    }
+
+    [Fact]
+    public void WhenWritingForOpeningThenOldOpenFoldersAreRemoved()
+    {
+        var oldDir = CreateOpenFolder(DateTime.UtcNow.AddDays(-2));
+
+        var path = AttachmentFileService.WriteForOpening(_root, "x.pdf", s_data);
+
+        Assert.False(Directory.Exists(oldDir));
+        Assert.True(File.Exists(path));
+    }
+
+    private string CreateOpenFolder(DateTime lastWriteUtc)
+    {
+        var dir = Path.Combine(_root, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "x.pdf"), s_data);
+        Directory.SetLastWriteTimeUtc(dir, lastWriteUtc);
+        return dir;
     }
 }

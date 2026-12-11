@@ -42,7 +42,7 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Regel, Exportiert
 - Manuelles Ausschließen/Einschließen einzelner Dokumente (Mehrfachauswahl)
 - Filter: Ausgeschlossene und/oder bereits exportierte Dokumente ausblenden
-- Anhänge direkt aus der App heraus öffnen (nur PDF, Text, CSV, HTML und XML; jeweils in einem eigenen Unterordner unter `%TEMP%\InvoiceSearch\`)
+- Anhänge direkt aus der App heraus öffnen (nur PDF und Text; jeweils in einem eigenen Unterordner unter `%TEMP%\InvoiceSearch\`, Unterordner älter als ein Tag werden beim nächsten Öffnen entfernt)
 - Fensterposition und -größe werden sitzungsübergreifend gespeichert
 
 ### Sicherheit

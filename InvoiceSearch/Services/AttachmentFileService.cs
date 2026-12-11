@@ -27,9 +27,11 @@ public static class AttachmentFileService
         ["Januar", "Februar", "März", "April", "Mai", "Juni",
          "Juli", "August", "September", "Oktober", "November", "Dezember"];
 
-    // Same attachment types that MailSearchService processes.
+    // HTML, XML and CSV are processed too, but opening them would run sender content in a browser or Excel.
     private static readonly HashSet<string> s_openableExtensions =
-        new([".pdf", ".txt", ".csv", ".html", ".htm", ".xml"], StringComparer.OrdinalIgnoreCase);
+        new([".pdf", ".txt"], StringComparer.OrdinalIgnoreCase);
+
+    private static readonly TimeSpan s_openFolderMaxAge = TimeSpan.FromDays(1);
 
     private static readonly HashSet<string> s_reservedNames = new(
         ["CON", "PRN", "AUX", "NUL",
@@ -104,14 +106,48 @@ public static class AttachmentFileService
 
     /// <summary>
     /// Writes an attachment into a new, unique subfolder of <paramref name="tempRoot"/>
-    /// so that it can be opened. Returns the full path of the written file.
+    /// so that it can be opened, after removing subfolders older than one day.
+    /// Returns the full path of the written file.
     /// </summary>
     public static string WriteForOpening(string tempRoot, string? attachmentName, byte[] data)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tempRoot);
 
+        DeleteOldOpenFolders(tempRoot, DateTime.UtcNow - s_openFolderMaxAge);
+
         var targetDir = Path.Combine(tempRoot, Guid.NewGuid().ToString("N"));
         return WriteToDirectory(targetDir, attachmentName, data);
+    }
+
+    /// <summary>
+    /// Deletes the per-open subfolders of <paramref name="tempRoot"/> last written before
+    /// <paramref name="olderThanUtc"/>. Only folders created by <see cref="WriteForOpening"/>
+    /// (GUID names) are touched; folders that cannot be deleted are skipped.
+    /// </summary>
+    public static void DeleteOldOpenFolders(string tempRoot, DateTime olderThanUtc)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tempRoot);
+
+        if (!Directory.Exists(tempRoot))
+            return;
+
+        foreach (var dir in Directory.EnumerateDirectories(tempRoot))
+        {
+            if (!Guid.TryParseExact(Path.GetFileName(dir), "N", out _) ||
+                Directory.GetLastWriteTimeUtc(dir) >= olderThanUtc)
+            {
+                continue;
+            }
+
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            // The attachment may still be open in its viewer; it is retried on the next open.
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     /// <summary>

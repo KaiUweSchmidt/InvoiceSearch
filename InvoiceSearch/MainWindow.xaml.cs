@@ -256,6 +256,7 @@ public partial class MainWindow : Window
         using var cacheRepo = new DocumentCacheRepository();
         var exportTime = DateTime.Now;
         var exported = 0;
+        var failed = new List<string>();
 
         var toExport = _results
             .Where(r => !r.IsExcluded && !r.ExportedDate.HasValue)
@@ -267,7 +268,15 @@ public partial class MainWindow : Window
             if (data is null || data.Length == 0)
                 continue;
 
-            AttachmentFileService.Export(settings.ExportPath, result.InvoiceDate, result.AttachmentName, data);
+            try
+            {
+                AttachmentFileService.Export(settings.ExportPath, result.InvoiceDate, result.AttachmentName, data);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                failed.Add($"{AttachmentFileService.SanitizeFileName(result.AttachmentName)}: {ex.Message}");
+                continue;
+            }
 
             cacheRepo.SetExportedDate(result.AccountId, result.Uid, result.AttachmentName, exportTime);
 
@@ -281,7 +290,23 @@ public partial class MainWindow : Window
         }
 
         _view.Refresh();
-        StatusText.Text = $"{exported} Rechnung(en) exportiert nach \"{settings.ExportPath}\".";
+        StatusText.Text = failed.Count == 0
+            ? $"{exported} Rechnung(en) exportiert nach \"{settings.ExportPath}\"."
+            : $"{exported} Rechnung(en) exportiert, {failed.Count} fehlgeschlagen.";
+
+        if (failed.Count > 0)
+        {
+            const int maxListed = 5;
+            var details = string.Join("\n", failed.Take(maxListed));
+            if (failed.Count > maxListed)
+                details += $"\n… und {failed.Count - maxListed} weitere";
+
+            MessageBox.Show(
+                $"{exported} Rechnung(en) exportiert, {failed.Count} fehlgeschlagen (nicht als exportiert markiert):\n\n{details}",
+                "Export unvollständig",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
     }
 
     private void OnExcludeClick(object sender, RoutedEventArgs e) => SetSelectedExcluded(true);
@@ -321,7 +346,7 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(
                 $"Der Anhang \"{AttachmentFileService.SanitizeFileName(result.AttachmentName)}\" wird aus Sicherheitsgründen nicht geöffnet.\n" +
-                "Geöffnet werden nur PDF-, Text-, CSV-, HTML- und XML-Dateien.",
+                "Geöffnet werden nur PDF- und Textdateien (.pdf, .txt).",
                 "Anhang nicht geöffnet",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
