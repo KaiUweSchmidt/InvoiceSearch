@@ -54,12 +54,16 @@ public class CachedDocumentTests
             IsExcluded = true,
             ExportedDate = exported,
             DocumentText = "Some text",
-            MatchedRule = "Telekom"
+            MatchedRule = "Telekom",
+            IsInvoice = false,
+            ClassifiedManually = true
         };
 
         var result = doc.ToSearchResult();
 
         Assert.Equal("Telekom", result.MatchedRule);
+        Assert.False(result.IsInvoice);
+        Assert.True(result.ClassifiedManually);
         Assert.Equal(1, result.AccountId);
         Assert.Equal(42u, result.Uid);
         Assert.Equal("sender@example.com", result.From);

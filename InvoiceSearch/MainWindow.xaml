@@ -29,6 +29,9 @@
                 <CheckBox x:Name="HideExportedBox" Content="Exportierte ausblenden"
                           VerticalAlignment="Center" Margin="4,0"
                           Checked="OnFilterChanged" Unchecked="OnFilterChanged"/>
+                <CheckBox x:Name="ShowNonInvoicesBox" Content="Auch Nicht-Rechnungen zeigen"
+                          VerticalAlignment="Center" Margin="4,0"
+                          Checked="OnFilterChanged" Unchecked="OnFilterChanged"/>
                 <Separator/>
                 <Button x:Name="CancelButton" Content="⏹ Abbrechen" Click="OnCancelClick" Padding="8,2" IsEnabled="False"/>
             </ToolBar>
@@ -53,10 +56,15 @@
                     <MenuItem Header="Ausschließen" Click="OnExcludeClick"/>
                     <MenuItem Header="Einschließen" Click="OnIncludeClick"/>
                     <Separator/>
+                    <MenuItem Header="Als Rechnung markieren" Click="OnMarkInvoiceClick"/>
+                    <MenuItem Header="Als keine Rechnung markieren" Click="OnMarkNoInvoiceClick"/>
+                    <Separator/>
                     <MenuItem Header="Anhang öffnen" Click="OnOpenAttachmentClick"/>
                 </ContextMenu>
             </DataGrid.ContextMenu>
             <DataGrid.Columns>
+                <DataGridCheckBoxColumn x:Name="InvoiceColumn" Header="Rechnung" Binding="{Binding IsInvoice}"
+                                        Width="70" Visibility="Collapsed"/>
                 <DataGridTextColumn Header="Von" Binding="{Binding From}" Width="180"/>
                 <DataGridTextColumn Header="Eingangsdatum" Binding="{Binding ReceivedDate, StringFormat='{}{0:dd.MM.yyyy HH:mm}'}" Width="140"/>
                 <DataGridTextColumn Header="Betreff" Binding="{Binding Subject}" Width="*"/>

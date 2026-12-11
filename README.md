@@ -1,6 +1,6 @@
 # InvoiceSearch
 
-Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung von Rechnungen in E-Mail-Postfächern. Die App durchsucht IMAP-Konten nach PDF-Anhängen, extrahiert deren Text und klassifiziert sie mithilfe eines lokalen KI-Modells (Ollama/Llama 3) als Rechnung oder Nicht-Rechnung.
+Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung von Rechnungen in E-Mail-Postfächern. Die App durchsucht IMAP-Konten nach PDF- und Textanhängen, extrahiert deren Text und klassifiziert sie mithilfe eines lokalen KI-Modells (Ollama/Llama 3) als Rechnung oder Nicht-Rechnung.
 
 ## Features
 
@@ -8,7 +8,10 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 - Verbindung zu beliebig vielen E-Mail-Konten über IMAP/SSL (MailKit)
 - Inkrementelles Laden neuer E-Mails – bereits verarbeitete Nachrichten werden übersprungen
 - Automatische Erkennung von UidValidity-Änderungen mit Cache-Invalidierung
-- Unterstützung für PDF-, TXT-, CSV-, HTML- und XML-Anhänge
+- Unterstützung für PDF-, TXT-, CSV-, HTML- und XML-Anhänge; Textanhänge werden mit dem Zeichensatz aus dem MIME-Teil gelesen (Standard UTF-8)
+- Eine E-Mail gilt erst als verarbeitet, wenn alle ihre Anhänge geprüft sind. Ist Ollama nicht erreichbar oder antwortet nicht rechtzeitig, bricht die Suche mit einer Fehlermeldung ab; die noch nicht geprüften E-Mails werden bei der nächsten Suche erneut verarbeitet
+- Einzelne defekte Anhänge (z. B. beschädigte PDF) oder unbrauchbare Antworten des Modells brechen die Suche nicht ab; die Statuszeile meldet am Ende, wie viele Anhänge nicht geprüft werden konnten
+- PDFs ohne Textebene (z. B. Scans) werden nicht klassifiziert, sondern gezählt und in der Statuszeile als „PDF(s) ohne Text übersprungen“ gemeldet; eine Texterkennung (OCR) gibt es nicht
 
 ### KI-gestützte Rechnungserkennung
 - Lokale Klassifizierung über [Ollama](https://ollama.com/) mit dem Llama 3-Modell – keine Cloud-Anbindung nötig
@@ -27,20 +30,27 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - Welche Regel gegriffen hat, zeigt die Spalte *Regel* in der Übersicht. Bei *Neu klassifizieren* werden die aktuellen Regeln erneut angewendet.
 
 ### Dokumenten-Cache
-- Alle E-Mail-Anhänge werden lokal in einer SQLite-Datenbank zwischengespeichert
+- Alle unterstützten Anhänge werden mit Inhalt und extrahiertem Text lokal in der SQLite-Datenbank gespeichert, auch die, die nicht als Rechnung erkannt wurden (mit „keine Rechnung“ und ggf. der Regel, die gegriffen hat). Nicht prüfbare Anhänge und PDFs ohne Text landen ebenfalls im Cache, damit du sie über den Filter findest und von Hand einordnen kannst
 - Klassifizierungsergebnisse werden persistent gespeichert und beim Start automatisch geladen
-- Erneute Klassifizierung ohne Server-Zugriff möglich
+- **Speicherbedarf:** Da jeder Anhang vollständig in `accounts.db` liegt, wächst die Datenbank etwa um die Größe aller unterstützten Anhänge im Postfach. Eine Obergrenze oder automatische Bereinigung gibt es nicht
+
+### Neuklassifizierung
+- *🔄 Neu klassifizieren* prüft alle gecachten Dokumente erneut mit den aktuellen Klassifikationsregeln und dem Modell, ohne Zugriff auf den Mailserver. Ein zuvor abgelehntes Dokument kann so nach einer Regeländerung zur Rechnung werden und umgekehrt; gelöscht wird dabei nichts
+- Von Hand eingeordnete Dokumente (siehe [Verwaltung & Anzeige](#verwaltung--anzeige)) bleiben unverändert
+- Dokumente ohne Text werden übersprungen; ist Ollama nicht erreichbar, bricht die Neuklassifizierung mit einer Fehlermeldung ab
 
 ### Export
 - Konfigurierbarer Standard-Ablageort für Rechnungen
-- Batch-Export aller angezeigten, noch nicht exportierten Rechnungen
+- Batch-Export aller nicht ausgeschlossenen, noch nicht exportierten Rechnungen (Dokumente, die keine Rechnung sind, werden nie exportiert)
 - Automatische Gruppierung in Verzeichnisse nach Jahr und Monat des Rechnungsdatums (`<Jahr>\<MM Monat>`, z. B. `2026\01 Januar`); Rechnungen ohne erkennbares Datum landen in `Unbekannt`. Bereits exportierte Dateien werden nicht verschoben.
 - Dateinamen von Anhängen werden vor dem Speichern bereinigt (keine Pfadanteile, keine ungültigen Zeichen oder reservierten Windows-Namen); bei Namensgleichheit wird ` (1)`, ` (2)` … angehängt
 - Export-Zeitstempel wird pro Dokument gespeichert und in der Übersicht angezeigt
 
 ### Verwaltung & Anzeige
 - DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Regel, Exportiert
-- Manuelles Ausschließen/Einschließen einzelner Dokumente (Mehrfachauswahl)
+- Die Übersicht zeigt standardmäßig nur Rechnungen. Mit *Auch Nicht-Rechnungen zeigen* erscheinen alle gecachten Dokumente, dazu die Spalte *Rechnung*
+- Manuelles Einordnen per Kontextmenü (Mehrfachauswahl): *Als Rechnung markieren* / *Als keine Rechnung markieren*. Die Entscheidung bleibt bei *Neu klassifizieren* und bei erneuter Suche erhalten
+- Manuelles Ausschließen/Einschließen einzelner Dokumente vom Export (Mehrfachauswahl), unabhängig davon, ob ein Dokument als Rechnung gilt
 - Filter: Ausgeschlossene und/oder bereits exportierte Dokumente ausblenden
 - Anhänge direkt aus der App heraus öffnen (nur PDF und Text; jeweils in einem eigenen Unterordner unter `%TEMP%\InvoiceSearch\`, Unterordner älter als ein Tag werden beim nächsten Öffnen entfernt)
 - Fensterposition und -größe werden sitzungsübergreifend gespeichert
@@ -70,9 +80,9 @@ dotnet run
 
 1. **E-Mail-Konto anlegen:** *Datei → Konten* – IMAP-Server, Port, Benutzername und Passwort eingeben. Die Verbindung kann direkt getestet werden.
 2. **Ollama starten:** Sicherstellen, dass Ollama lokal läuft (`http://localhost:11434`).
-3. **Suche starten:** Über die Toolbar *🔍 Suche starten* – E-Mails werden geladen, gecacht und klassifiziert.
+3. **Suche starten:** Über die Toolbar *🔍 Suche starten* – neue E-Mails werden geladen, ihre Anhänge klassifiziert und gecacht.
 4. **Ablageort festlegen:** *Datei → Ablageort festlegen…* – Zielverzeichnis für den Export wählen.
-5. **Exportieren:** *📁 Exportieren* – Alle angezeigten Rechnungen werden in den Ablageort exportiert.
+5. **Exportieren:** *📁 Exportieren* – Alle nicht ausgeschlossenen, noch nicht exportierten Rechnungen werden in den Ablageort exportiert.
 
 ## Technologie-Stack
 
@@ -93,7 +103,8 @@ InvoiceSearch/
 ├── Data/                          # SQLite-Repositories
 │   ├── AccountRepository.cs       # E-Mail-Konten CRUD
 │   ├── ClassificationRuleRepository.cs  # Klassifikationsregeln CRUD
-│   └── DocumentCacheRepository.cs # Dokumenten-Cache mit Schemamigration
+│   ├── DocumentCacheRepository.cs # Dokumenten-Cache mit Schemamigration
+│   └── SqliteDatabase.cs          # Öffnet die Datenbank (Fremdschlüssel aktiv)
 ├── Models/                        # Datenmodelle (Records)
 │   ├── CachedDocument.cs          # Gecachter E-Mail-Anhang
 │   ├── ClassificationRule.cs      # Benutzerdefinierte Regel
@@ -103,11 +114,14 @@ InvoiceSearch/
 ├── Services/                      # Geschäftslogik
 │   ├── AppSettingsService.cs      # App-Einstellungen (Ablageort)
 │   ├── AttachmentFileService.cs   # Anhänge exportieren/öffnen, Dateinamen bereinigen
+│   ├── AttachmentTextExtractor.cs # Unterstützte Anhänge, Text mit Zeichensatz decodieren
 │   ├── ClassificationRuleMatcher.cs  # Feste Anwendung der Klassifikationsregeln
-│   ├── ClassificationService.cs   # Ollama-Kommunikation & Prompt-Aufbau
+│   ├── ClassificationService.cs   # Ollama-Kommunikation & Prompt-Aufbau (IInvoiceClassifier)
+│   ├── ClassifierUnavailableException.cs  # Ausfall des Klassifizierers
 │   ├── CredentialProtector.cs     # DPAPI-Verschlüsselung
 │   ├── ImapTestService.cs         # IMAP-Verbindungstest
-│   ├── MailSearchService.cs       # Fetch, Cache, Klassifizierungs-Pipeline
+│   ├── MailProcessor.cs           # Verarbeitung geholter E-Mails: Text, Klassifizierung, Fehlerzählung
+│   ├── MailSearchService.cs       # IMAP-Abruf neuer E-Mails
 │   ├── PdfTextExtractor.cs        # PDF-Textextraktion (PdfPig)
 │   └── WindowPlacementService.cs  # Fensterposition speichern/laden
 ├── AccountDialog.xaml/.cs         # Dialog: Konto anlegen/bearbeiten
@@ -124,6 +138,6 @@ Alle lokalen Daten liegen unter `%LocalAppData%\InvoiceSearch\`:
 
 | Datei | Inhalt |
 |---|---|
-| `accounts.db` | SQLite-Datenbank (Konten, Dokumenten-Cache, Klassifikationsregeln) |
+| `accounts.db` | SQLite-Datenbank (Konten, Suchstand, Dokumenten-Cache mit allen Anhängen, Klassifikationsregeln); wächst mit den Anhängen im Postfach |
 | `window-placement.json` | Fensterposition und -größe |
 | `app-settings.json` | App-Einstellungen (Standard-Ablageort) |

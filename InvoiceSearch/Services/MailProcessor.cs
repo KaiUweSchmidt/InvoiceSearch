@@ -1,0 +1,187 @@
+using System.IO;
+using System.Net.Http;
+using System.Runtime.CompilerServices;
+using InvoiceSearch.Models;
+using MimeKit;
+
+namespace InvoiceSearch.Services;
+
+/// <summary>
+/// An email to process. The content of its attachments is loaded only when needed.
+/// </summary>
+public sealed record MailToProcess(
+    uint Uid,
+    string From,
+    string Subject,
+    DateTime ReceivedDate,
+    IReadOnlyList<AttachmentSource> Attachments);
+
+/// <summary>
+/// A supported attachment. <see cref="LoadAsync"/> returns its MIME part, or <c>null</c> if it has no content.
+/// </summary>
+public sealed record AttachmentSource(string FileName, Func<CancellationToken, Task<MimePart?>> LoadAsync);
+
+/// <summary>
+/// Extracts and classifies the attachments of fetched emails, independent of IMAP.
+/// Every supported attachment is returned for caching, invoice or not.
+/// </summary>
+public sealed class MailProcessor
+{
+    private readonly IInvoiceClassifier _classifier;
+    private readonly IReadOnlyList<ClassificationRule>? _rules;
+
+    public MailProcessor(IInvoiceClassifier classifier, IReadOnlyList<ClassificationRule>? rules)
+    {
+        ArgumentNullException.ThrowIfNull(classifier);
+        _classifier = classifier;
+        _rules = rules;
+    }
+
+    /// <summary>
+    /// Highest UID whose attachments were all processed and returned. Emails are processed in UID order,
+    /// so every email up to this UID is complete.
+    /// </summary>
+    public uint? LastCompletedUid { get; private set; }
+
+    public int MailsWithAttachments { get; private set; }
+
+    /// <summary>
+    /// Attachments that could not be checked (broken file, unusable classifier answer). They are cached
+    /// as non-invoices so that a later reclassification can reach them.
+    /// </summary>
+    public int UncheckedAttachments { get; private set; }
+
+    /// <summary>
+    /// PDFs without a text layer (e.g. scans). They are cached as non-invoices without asking the classifier.
+    /// </summary>
+    public int PdfsWithoutText { get; private set; }
+
+    /// <summary>
+    /// Processes the emails in UID order and returns the documents of an email only after all of its
+    /// attachments are done. Throws <see cref="ClassifierUnavailableException"/> if the classifier fails;
+    /// <see cref="LastCompletedUid"/> then stays at the last complete email.
+    /// </summary>
+    public async IAsyncEnumerable<CachedDocument> ProcessAsync(
+        int accountId,
+        IEnumerable<MailToProcess> mails,
+        IProgress<string>? progress = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(mails);
+
+        var processed = 0;
+        foreach (var mail in mails.OrderBy(m => m.Uid))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (mail.Attachments.Count > 0)
+            {
+                MailsWithAttachments++;
+                var documents = new List<CachedDocument>(mail.Attachments.Count);
+
+                foreach (var attachment in mail.Attachments)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    processed++;
+                    progress?.Report($"Analysiere Anhang \"{attachment.FileName}\" ({processed})...");
+                    documents.Add(await ProcessAttachmentAsync(accountId, mail, attachment, cancellationToken));
+                }
+
+                foreach (var document in documents)
+                    yield return document;
+            }
+
+            LastCompletedUid = mail.Uid;
+        }
+    }
+
+    /// <summary>
+    /// Calls the classifier and turns its outage (HTTP error, timeout) into <see cref="ClassifierUnavailableException"/>.
+    /// Cancellation by <paramref name="cancellationToken"/> stays an <see cref="OperationCanceledException"/>.
+    /// </summary>
+    public static async Task<InvoiceAnalysis?> ClassifyAsync(
+        IInvoiceClassifier classifier,
+        ClassificationInput input,
+        IReadOnlyList<ClassificationRule>? rules,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(classifier);
+
+        try
+        {
+            return await classifier.AnalyzeDocumentAsync(input, rules, cancellationToken);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new ClassifierUnavailableException(ex);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new ClassifierUnavailableException(ex);
+        }
+    }
+
+    private async Task<CachedDocument> ProcessAttachmentAsync(
+        int accountId, MailToProcess mail, AttachmentSource attachment, CancellationToken cancellationToken)
+    {
+        var document = new CachedDocument
+        {
+            AccountId = accountId,
+            Uid = mail.Uid,
+            AttachmentName = attachment.FileName,
+            From = mail.From,
+            ReceivedDate = mail.ReceivedDate,
+            Subject = mail.Subject,
+            IsInvoice = false
+        };
+
+        var part = await attachment.LoadAsync(cancellationToken);
+        if (part?.Content is null)
+        {
+            UncheckedAttachments++;
+            return document;
+        }
+
+        byte[] data = [];
+        string text;
+        try
+        {
+            using var stream = new MemoryStream();
+            await part.Content.DecodeToAsync(stream, cancellationToken);
+            data = stream.ToArray();
+            text = AttachmentTextExtractor.ExtractText(attachment.FileName, data, part.ContentType.Charset);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Broken attachments come from arbitrary senders; PdfPig throws various exception types.
+            UncheckedAttachments++;
+            return document with { AttachmentData = data };
+        }
+
+        document = document with { DocumentText = text, AttachmentData = data };
+
+        if (string.IsNullOrWhiteSpace(text) && AttachmentTextExtractor.IsPdf(attachment.FileName))
+        {
+            PdfsWithoutText++;
+            return document;
+        }
+
+        var analysis = await ClassifyAsync(
+            _classifier, new ClassificationInput(text, mail.From, mail.Subject, attachment.FileName), _rules, cancellationToken);
+
+        if (analysis is null)
+        {
+            UncheckedAttachments++;
+            return document;
+        }
+
+        return document with
+        {
+            IsInvoice = analysis.IsInvoice,
+            InvoiceAmount = analysis.Amount,
+            InvoiceDate = analysis.InvoiceDate,
+            InvoiceIssuer = analysis.Issuer,
+            MatchedRule = analysis.MatchedRule
+        };
+    }
+}

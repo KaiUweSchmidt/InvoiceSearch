@@ -108,6 +108,32 @@ public class ClassificationServiceTests
         Assert.Contains("- Exclude: documents matching \"rabatt\" (Werbung)", handler.LastPrompt);
     }
 
+    private sealed class StatusHandler(HttpStatusCode status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(new HttpResponseMessage(status));
+    }
+
+    [Fact]
+    public async Task WhenModelAnswerIsNoValidJsonThenResultIsNull()
+    {
+        var (service, handler) = Create("Das ist eine Rechnung.");
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput("Stadtwerke Rechnung"), []);
+
+        Assert.Null(result);
+        Assert.Equal(1, handler.CallCount);
+    }
+
+    [Fact]
+    public async Task WhenOllamaAnswersWithServerErrorThenHttpRequestExceptionIsThrown()
+    {
+        var service = new ClassificationService(new HttpClient(new StatusHandler(HttpStatusCode.InternalServerError)));
+
+        await Assert.ThrowsAsync<HttpRequestException>(
+            () => service.AnalyzeDocumentAsync(new ClassificationInput("Stadtwerke Rechnung"), []));
+    }
+
     [Fact]
     public async Task WhenDocumentTextIsEmptyThenResultIsNullWithoutModelCall()
     {
