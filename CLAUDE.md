@@ -42,7 +42,9 @@ Testnamen nach dem Muster `WhenConditionThenExpectedResult` (xUnit).
 ```
 InvoiceSearch/          App (Data/, Models/, Services/, Fenster und Dialoge im Root)
 InvoiceSearch.Tests/    xUnit-Tests, gleiche Ordnerstruktur
-Scripts/Release.ps1     Release-Skript
+Scripts/Release.ps1     Release-Skript (zwei Schritte, siehe .claude/release.md)
+Scripts/Check-Encoding.ps1  Prüfung UTF-8 ohne BOM (läuft in der CI)
+CHANGELOG.md           Änderungen je Version (Deutsch)
 worktrees/              Worktrees je Issue (ignoriert)
 out/                    Prüfdateien für Testpläne (ignoriert)
 ```

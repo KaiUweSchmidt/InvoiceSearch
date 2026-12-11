@@ -1,133 +1,198 @@
+#Requires -Version 7
 <#
 .SYNOPSIS
-    Erstellt ein Release: setzt die Version in der .csproj, erstellt einen PR von develop nach main,
-    tagged main und erstellt ein GitHub Release mit Build-Artefakten.
+    Erstellt ein Release in zwei Schritten. Das Skript merged nie selbst eine PR.
+
+.DESCRIPTION
+    Schritt 1 (ohne -Finish), auf aktuellem, sauberem develop:
+      Legt den Branch release/<Version> von develop an, setzt die Version in der .csproj, pusht den Branch
+      und erstellt die PR nach main. Die PR wird geprüft und vom Nutzer gemergt.
+
+    Schritt 2 (-Finish), nach dem Merge der Release-PR:
+      Setzt den Tag v<Version> auf origin/main, baut das Artefakt, erstellt das GitHub-Release und eine PR
+      main -> develop, damit die Version auch auf develop stimmt. Auch diese PR mergt der Nutzer.
+
+    Der Changelog-Eintrag für die Version (CHANGELOG.md, Überschrift "## <Version> (<Datum>)") muss vor
+    Schritt 1 auf develop stehen. Den Ablauf beschreibt der Skill "release" und .claude/release.md.
 
 .PARAMETER Version
     Die Release-Version im Format Major.Minor.Patch (z.B. 1.2.3).
 
+.PARAMETER Finish
+    Führt Schritt 2 aus (nach dem Merge der Release-PR).
+
 .EXAMPLE
-    .\Scripts\Release.ps1 -Version 1.0.0
+    .\Scripts\Release.ps1 -Version 1.2.3
+
+.EXAMPLE
+    .\Scripts\Release.ps1 -Version 1.2.3 -Finish
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)]
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version
+    [string]$Version,
+
+    [switch]$Finish
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$solutionRoot = Split-Path -Parent $PSScriptRoot
-$csprojPath   = Join-Path $solutionRoot 'InvoiceSearch' 'InvoiceSearch.csproj'
-$branch       = "release/$Version"
+$solutionRoot  = Split-Path -Parent $PSScriptRoot
+$csprojRelPath = 'InvoiceSearch/InvoiceSearch.csproj'
+$csprojPath    = Join-Path $solutionRoot 'InvoiceSearch' 'InvoiceSearch.csproj'
+$changelogPath = Join-Path $solutionRoot 'CHANGELOG.md'
+$branch        = "release/$Version"
+$tag           = "v$Version"
 
-if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-    Write-Error "GitHub CLI (gh) ist nicht installiert. Bitte installieren: https://cli.github.com/"
+function Assert-ExitCode {
+    param([string]$Message)
+    if ($LASTEXITCODE -ne 0) { throw "$Message (Exit-Code $LASTEXITCODE)" }
 }
 
+function Assert-ChangelogEntry {
+    if (-not (Test-Path $changelogPath)) { throw "CHANGELOG.md nicht gefunden: $changelogPath" }
+    if (-not (Select-String -Path $changelogPath -Pattern "^## $([regex]::Escape($Version))\b" -Quiet)) {
+        throw "CHANGELOG.md hat keinen Eintrag '## $Version'. Zuerst den freigegebenen Changelog nach develop bringen."
+    }
+}
+
+function Get-ChangelogSection {
+    $lines = Get-Content $changelogPath -Encoding utf8
+    $start = ($lines | Select-String -Pattern "^## $([regex]::Escape($Version))\b" | Select-Object -First 1).LineNumber
+    $section = @()
+    for ($i = $start; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^## ') { break }
+        $section += $lines[$i]
+    }
+    ($section -join "`n").Trim()
+}
+
+if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+    throw 'GitHub CLI (gh) ist nicht installiert. Bitte installieren: https://cli.github.com/'
+}
 if (-not (Test-Path $csprojPath)) {
-    Write-Error "Projektdatei nicht gefunden: $csprojPath"
+    throw "Projektdatei nicht gefunden: $csprojPath"
 }
 
 Push-Location $solutionRoot
 try {
-    $currentBranch = git rev-parse --abbrev-ref HEAD
-    if ($currentBranch -ne 'develop') {
-        Write-Error "Bitte zuerst auf den Branch 'develop' wechseln. Aktueller Branch: $currentBranch"
-    }
+    $dirty = git status --porcelain
+    Assert-ExitCode 'git status fehlgeschlagen.'
+    if ($dirty) { throw 'Das Arbeitsverzeichnis hat uncommittete Änderungen. Bitte zuerst committen oder verwerfen.' }
 
-    Write-Host "Aktualisiere develop..." -ForegroundColor Cyan
-    git pull origin develop
-    if ($LASTEXITCODE -ne 0) { Write-Error "git pull fehlgeschlagen." }
+    Assert-ChangelogEntry
 
-    Write-Host "Setze Version $Version in $csprojPath ..." -ForegroundColor Cyan
-
-    [xml]$csproj = Get-Content $csprojPath -Raw
-    $propertyGroup = $csproj.Project.PropertyGroup | Select-Object -First 1
-
-    function Set-OrCreateElement {
-        param(
-            [System.Xml.XmlElement]$Parent,
-            [System.Xml.XmlDocument]$Document,
-            [string]$Name,
-            [string]$Value
-        )
-        $node = $Parent.SelectSingleNode($Name)
-        if ($null -eq $node) {
-            $node = $Document.CreateElement($Name)
-            $Parent.AppendChild($node) | Out-Null
+    if (-not $Finish) {
+        # --- Schritt 1: Release-Branch und PR nach main ---
+        $currentBranch = git rev-parse --abbrev-ref HEAD
+        Assert-ExitCode 'git rev-parse fehlgeschlagen.'
+        if ($currentBranch -ne 'develop') {
+            throw "Bitte zuerst auf den Branch 'develop' wechseln. Aktueller Branch: $currentBranch"
         }
-        $node.InnerText = $Value
+
+        Write-Host 'Aktualisiere develop...' -ForegroundColor Cyan
+        git pull --ff-only origin develop
+        Assert-ExitCode 'git pull fehlgeschlagen.'
+
+        git fetch origin --tags
+        Assert-ExitCode 'git fetch fehlgeschlagen.'
+        if (git tag --list $tag) { throw "Tag '$tag' existiert bereits." }
+
+        Write-Host "Erstelle Release-Branch '$branch' ..." -ForegroundColor Cyan
+        git checkout -b $branch
+        Assert-ExitCode "Branch '$branch' konnte nicht erstellt werden."
+
+        Write-Host "Setze Version $Version in $csprojPath ..." -ForegroundColor Cyan
+        [xml]$csproj = Get-Content $csprojPath -Raw
+        $propertyGroup = $csproj.Project.PropertyGroup | Select-Object -First 1
+        foreach ($name in 'Version', 'AssemblyVersion', 'FileVersion') {
+            $node = $propertyGroup.SelectSingleNode($name)
+            if ($null -eq $node) {
+                $node = $csproj.CreateElement($name)
+                $propertyGroup.AppendChild($node) | Out-Null
+            }
+            $node.InnerText = $Version
+        }
+        $writer = [System.IO.StreamWriter]::new($csprojPath, $false, [System.Text.UTF8Encoding]::new($false))
+        try { $csproj.Save($writer) } finally { $writer.Dispose() }
+
+        git add $csprojRelPath
+        Assert-ExitCode 'git add fehlgeschlagen.'
+        git commit -m "Version $Version"
+        Assert-ExitCode 'Commit fehlgeschlagen.'
+
+        git push -u origin $branch
+        Assert-ExitCode 'Push fehlgeschlagen.'
+
+        Write-Host "Erstelle Pull Request von '$branch' nach 'main' ..." -ForegroundColor Cyan
+        $body = "Release **$Version**.`n`n$(Get-ChangelogSection)`n`nNach dem Merge: ``.\Scripts\Release.ps1 -Version $Version -Finish``"
+        $prUrl = gh pr create --base main --head $branch --title "Release $Version" --body $body
+        Assert-ExitCode 'PR-Erstellung fehlgeschlagen.'
+        Write-Host "Pull Request erstellt: $prUrl" -ForegroundColor Green
+        Write-Host "Die PR wird nicht gemergt. Nach dem Merge: .\Scripts\Release.ps1 -Version $Version -Finish" -ForegroundColor Yellow
+
+        git checkout develop
+        Assert-ExitCode 'Rückwechsel auf develop fehlgeschlagen.'
+        return
     }
 
-    Set-OrCreateElement -Parent $propertyGroup -Document $csproj -Name 'Version'         -Value $Version
-    Set-OrCreateElement -Parent $propertyGroup -Document $csproj -Name 'AssemblyVersion'  -Value $Version
-    Set-OrCreateElement -Parent $propertyGroup -Document $csproj -Name 'FileVersion'      -Value $Version
+    # --- Schritt 2 (-Finish): Tag, Artefakt, GitHub-Release, Version zurück nach develop ---
+    git fetch origin main develop --tags
+    Assert-ExitCode 'git fetch fehlgeschlagen.'
 
-    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-    $writer    = [System.IO.StreamWriter]::new($csprojPath, $false, $utf8NoBom)
+    $mainVersion = (git show "origin/main:$csprojRelPath" | Select-String -Pattern '<Version>(.+?)</Version>').Matches[0].Groups[1].Value
+    Assert-ExitCode 'Version auf origin/main nicht lesbar.'
+    if ($mainVersion -ne $Version) {
+        throw "Auf origin/main steht Version $mainVersion statt $Version. Wurde die Release-PR schon gemergt?"
+    }
+    if (git tag --list $tag) { throw "Tag '$tag' existiert bereits lokal." }
+    if (git ls-remote --tags origin $tag) { throw "Tag '$tag' existiert bereits auf origin." }
+
+    Write-Host "Setze Tag '$tag' auf origin/main ..." -ForegroundColor Cyan
+    git tag -a $tag origin/main -m "Release $Version"
+    Assert-ExitCode "Tag '$tag' konnte nicht erstellt werden."
+    git push origin $tag
+    Assert-ExitCode "Tag '$tag' konnte nicht gepusht werden."
+
+    # Build aus einem eigenen Worktree am Tag, damit weder develop noch lokale Änderungen ins Artefakt gelangen
+    $artifactName = "InvoiceSearch_$Version"
+    $artifactsDir = Join-Path $solutionRoot 'artifacts'
+    $buildTree    = Join-Path $artifactsDir "build-$Version"
+    $publishDir   = Join-Path $artifactsDir 'publish' $artifactName
+    $zipPath      = Join-Path $artifactsDir "$artifactName.zip"
+
+    Write-Host 'Erstelle Release-Build ...' -ForegroundColor Cyan
+    git worktree add --detach $buildTree $tag
+    Assert-ExitCode 'Build-Worktree konnte nicht angelegt werden.'
     try {
-        $csproj.Save($writer)
+        dotnet publish (Join-Path $buildTree $csprojRelPath) -c Release -o $publishDir --self-contained false
+        Assert-ExitCode 'dotnet publish fehlgeschlagen.'
     }
     finally {
-        $writer.Dispose()
+        git worktree remove --force $buildTree
     }
-
-    Write-Host "Version erfolgreich gesetzt." -ForegroundColor Green
-
-    Write-Host "Erstelle Release-Branch '$branch' ..." -ForegroundColor Cyan
-    git checkout -b $branch
-    if ($LASTEXITCODE -ne 0) { Write-Error "Branch '$branch' konnte nicht erstellt werden." }
-
-    git add $csprojPath
-    git commit -m "chore: set release version $Version"
-    if ($LASTEXITCODE -ne 0) { Write-Error "Commit fehlgeschlagen." }
-
-    git push -u origin $branch
-    if ($LASTEXITCODE -ne 0) { Write-Error "Push fehlgeschlagen." }
-
-    Write-Host "Erstelle Pull Request von '$branch' nach 'main' ..." -ForegroundColor Cyan
-    $prUrl = gh pr create --base main --head $branch --title "Release $Version" --body "Release-Version **$Version** - automatisch erstellt durch Release.ps1."
-    if ($LASTEXITCODE -ne 0) { Write-Error "PR-Erstellung fehlgeschlagen." }
-    Write-Host "Pull Request erstellt: $prUrl" -ForegroundColor Green
-
-    Write-Host "Merge Pull Request ..." -ForegroundColor Cyan
-    gh pr merge $branch --merge --delete-branch
-    if ($LASTEXITCODE -ne 0) { Write-Error "PR-Merge fehlgeschlagen." }
-    Write-Host "Pull Request erfolgreich gemerged." -ForegroundColor Green
-
-    Write-Host "Setze Tag 'v$Version' auf main ..." -ForegroundColor Cyan
-    git fetch origin main
-    git tag "v$Version" origin/main
-    git push origin "v$Version"
-    if ($LASTEXITCODE -ne 0) { Write-Error "Tag konnte nicht gepusht werden." }
-    Write-Host "Tag 'v$Version' erfolgreich gesetzt." -ForegroundColor Green
-
-    # --- Artefakte erstellen und GitHub Release anlegen ---
-    $artifactName = "InvoiceSearch_$Version"
-    $publishDir   = Join-Path $solutionRoot 'artifacts' 'publish' $artifactName
-    $zipPath      = Join-Path $solutionRoot 'artifacts' "$artifactName.zip"
-
-    Write-Host "Erstelle Release-Build ..." -ForegroundColor Cyan
-    dotnet publish $csprojPath -c Release -o $publishDir --self-contained false
-    if ($LASTEXITCODE -ne 0) { Write-Error "dotnet publish fehlgeschlagen." }
 
     Write-Host "Erstelle ZIP-Archiv '$artifactName.zip' ..." -ForegroundColor Cyan
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
     Compress-Archive -Path "$publishDir\*" -DestinationPath $zipPath -CompressionLevel Optimal
     Write-Host "Archiv erstellt: $zipPath" -ForegroundColor Green
 
-    Write-Host "Erstelle GitHub Release 'v$Version' mit Artefakt ..." -ForegroundColor Cyan
-    gh release create "v$Version" $zipPath --title "Release $Version" --notes "Release-Version **$Version**`n`nArtefakt: ``$artifactName.zip``" --latest
-    if ($LASTEXITCODE -ne 0) { Write-Error "GitHub Release konnte nicht erstellt werden." }
-    Write-Host "GitHub Release 'v$Version' erfolgreich erstellt." -ForegroundColor Green
+    Write-Host "Erstelle GitHub Release '$tag' mit Artefakt ..." -ForegroundColor Cyan
+    $notesFile = Join-Path $artifactsDir "notes-$Version.md"
+    [System.IO.File]::WriteAllText($notesFile, (Get-ChangelogSection), [System.Text.UTF8Encoding]::new($false))
+    gh release create $tag $zipPath --title "Release $Version" --notes-file $notesFile --verify-tag --latest
+    Assert-ExitCode 'GitHub Release konnte nicht erstellt werden.'
+    Write-Host "GitHub Release '$tag' erfolgreich erstellt." -ForegroundColor Green
 
-    git checkout develop
-    git pull origin develop
+    Write-Host 'Erstelle Pull Request main -> develop, damit die Version auf develop stimmt ...' -ForegroundColor Cyan
+    $syncBody = "Zieht die Release-Version **$Version** und den Merge-Commit von main nach develop. Nicht per Squash mergen."
+    $syncUrl = gh pr create --base develop --head main --title "Release $Version zurück nach develop" --body $syncBody
+    Assert-ExitCode 'PR main -> develop konnte nicht erstellt werden.'
+    Write-Host "Pull Request erstellt: $syncUrl" -ForegroundColor Green
 
-    Write-Host "`nRelease $Version erfolgreich abgeschlossen!" -ForegroundColor Green
+    Write-Host "`nRelease $Version abgeschlossen. Die PR main -> develop muss noch gemergt werden." -ForegroundColor Green
 }
 finally {
     Pop-Location
