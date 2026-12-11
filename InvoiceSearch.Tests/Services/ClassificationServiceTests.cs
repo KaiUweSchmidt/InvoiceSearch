@@ -208,6 +208,9 @@ public class ClassificationServiceTests
     [InlineData("€ 1,234.56", 1234.56)]
     [InlineData("1.234.567", 1234567)]
     [InlineData("1234", 1234)]
+    [InlineData("1.234", 1234)]
+    [InlineData("1,234 EUR", 1234)]
+    [InlineData("12.5", 12.5)]
     public async Task WhenAmountIsStringThenItIsParsed(string amount, double expected)
     {
         var (service, _) = Create($$"""{"isInvoice": true, "amount": "{{amount}}", "invoiceDate": "2024-05-02", "issuer": "Stadtwerke"}""");

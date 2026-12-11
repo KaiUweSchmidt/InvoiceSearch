@@ -41,13 +41,14 @@ public sealed class LenientAmountConverter : JsonConverter<decimal?>
         var lastComma = cleaned.LastIndexOf(',');
         var lastDot = cleaned.LastIndexOf('.');
 
-        // The separator that comes last is the decimal one; a single separator type counts as decimal
-        // only if it occurs once.
+        // The separator that comes last is the decimal one. A single separator type counts as decimal only
+        // if it occurs once and is not followed by exactly three digits: "1.234" is a thousand, not 1.234,
+        // because invoice totals never have three decimal places.
         char? decimalSeparator = (lastComma, lastDot) switch
         {
             (>= 0, >= 0) => lastComma > lastDot ? ',' : '.',
-            (>= 0, _) => cleaned.Count(c => c == ',') == 1 ? ',' : null,
-            (_, >= 0) => cleaned.Count(c => c == '.') == 1 ? '.' : null,
+            (>= 0, _) => IsSingleDecimalSeparator(cleaned, ',') ? ',' : null,
+            (_, >= 0) => IsSingleDecimalSeparator(cleaned, '.') ? '.' : null,
             _ => null
         };
 
@@ -58,4 +59,8 @@ public sealed class LenientAmountConverter : JsonConverter<decimal?>
         return decimal.TryParse(normalized, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
             CultureInfo.InvariantCulture, out var amount) ? amount : null;
     }
+
+    private static bool IsSingleDecimalSeparator(string cleaned, char separator) =>
+        cleaned.Count(c => c == separator) == 1
+        && cleaned.Length - cleaned.IndexOf(separator) - 1 != 3;
 }
