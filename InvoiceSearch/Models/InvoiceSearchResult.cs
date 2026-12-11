@@ -1,7 +1,7 @@
 namespace InvoiceSearch.Models;
 
 /// <summary>
-/// Display DTO for the DataGrid representing a found invoice.
+/// Display DTO for the DataGrid representing a cached document (invoice or not).
 /// </summary>
 public sealed record InvoiceSearchResult
 {
@@ -17,5 +17,7 @@ public sealed record InvoiceSearchResult
     public bool IsExcluded { get; init; }
     public DateTime? ExportedDate { get; init; }
     public string? MatchedRule { get; init; }
+    public bool IsInvoice { get; init; } = true;
+    public bool ClassifiedManually { get; init; }
     public string DocumentText { get; init; } = string.Empty;
 }

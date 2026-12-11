@@ -9,7 +9,7 @@ namespace InvoiceSearch.Services;
 /// <summary>
 /// Communicates with a local Ollama instance to classify document text as invoices.
 /// </summary>
-public sealed class ClassificationService
+public sealed class ClassificationService : IInvoiceClassifier
 {
     private static readonly HttpClient s_httpClient = new()
     {
@@ -92,6 +92,7 @@ public sealed class ClassificationService
     /// document without asking the LLM, a matching Include rule forces an invoice and the LLM only
     /// extracts amount, date and issuer. Without a matching rule the LLM decides.
     /// Returns <c>null</c> if the document text is empty or the response cannot be parsed.
+    /// HTTP errors and timeouts are thrown (<see cref="HttpRequestException"/>, <see cref="TaskCanceledException"/>).
     /// </summary>
     public async Task<InvoiceAnalysis?> AnalyzeDocumentAsync(
         ClassificationInput input,
@@ -164,7 +165,15 @@ public sealed class ClassificationService
         if (string.IsNullOrWhiteSpace(ollamaResponse?.Response))
             return null;
 
-        return JsonSerializer.Deserialize<InvoiceAnalysis>(ollamaResponse.Response);
+        try
+        {
+            return JsonSerializer.Deserialize<InvoiceAnalysis>(ollamaResponse.Response);
+        }
+        catch (JsonException)
+        {
+            // An unusable answer concerns this document only; the caller counts it as not checked.
+            return null;
+        }
     }
 
     private sealed record OllamaRequest

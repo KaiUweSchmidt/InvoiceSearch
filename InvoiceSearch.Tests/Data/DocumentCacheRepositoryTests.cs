@@ -138,7 +138,7 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc());
 
-        _repo.UpdateClassification(1, 1, "invoice.pdf", 500m, "2025-01-01", "New Issuer");
+        _repo.UpdateClassification(1, 1, "invoice.pdf", true, 500m, "2025-01-01", "New Issuer", null);
         var results = _repo.GetAllCachedResults();
 
         Assert.Equal(500m, results[0].InvoiceAmount);
@@ -151,7 +151,7 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc());
 
-        _repo.UpdateClassification(1, 1, "invoice.pdf", null, null, null);
+        _repo.UpdateClassification(1, 1, "invoice.pdf", true, null, null, null, null);
         var results = _repo.GetAllCachedResults();
 
         Assert.Null(results[0].InvoiceAmount);
@@ -159,15 +159,6 @@ public class DocumentCacheRepositoryTests : IDisposable
         Assert.Null(results[0].InvoiceIssuer);
     }
 
-    [Fact]
-    public void WhenRemoveCachedDocumentCalledThenDocumentIsDeleted()
-    {
-        _repo.SaveCachedDocument(CreateDoc());
-
-        _repo.RemoveCachedDocument(1, 1, "invoice.pdf");
-
-        Assert.Empty(_repo.GetAllCachedResults());
-    }
 
     [Fact]
     public void WhenSetExcludedCalledThenIsExcludedIsUpdated()
@@ -276,10 +267,10 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc() with { MatchedRule = "Alt" });
 
-        _repo.UpdateClassification(1, 1, "invoice.pdf", 10m, "2024-01-01", "X", "Neu");
+        _repo.UpdateClassification(1, 1, "invoice.pdf", true, 10m, "2024-01-01", "X", "Neu");
         Assert.Equal("Neu", _repo.GetAllCachedResults()[0].MatchedRule);
 
-        _repo.UpdateClassification(1, 1, "invoice.pdf", 10m, "2024-01-01", "X", null);
+        _repo.UpdateClassification(1, 1, "invoice.pdf", true, 10m, "2024-01-01", "X", null);
         Assert.Null(_repo.GetAllCachedResults()[0].MatchedRule);
     }
 
@@ -322,6 +313,103 @@ public class DocumentCacheRepositoryTests : IDisposable
 
         repo.SaveCachedDocument(CreateDoc() with { MatchedRule = "Neu" });
         Assert.Contains(repo.GetAllCachedResults(), r => r.MatchedRule == "Neu");
+    }
+
+    [Fact]
+    public void WhenTableLacksClassificationColumnsThenExistingRowsBecomeInvoices()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = """
+                CREATE TABLE CachedDocuments (
+                    AccountId INTEGER NOT NULL,
+                    Uid INTEGER NOT NULL,
+                    AttachmentName TEXT NOT NULL,
+                    DocumentText TEXT NOT NULL,
+                    AttachmentData BLOB NOT NULL DEFAULT X'',
+                    "From" TEXT NOT NULL DEFAULT '',
+                    ReceivedDate TEXT NOT NULL DEFAULT '',
+                    Subject TEXT NOT NULL DEFAULT '',
+                    InvoiceAmount REAL,
+                    InvoiceDate TEXT,
+                    InvoiceIssuer TEXT,
+                    IsExcluded INTEGER NOT NULL DEFAULT 0,
+                    ExportedDate TEXT,
+                    MatchedRule TEXT,
+                    PRIMARY KEY (AccountId, Uid, AttachmentName)
+                );
+                INSERT INTO CachedDocuments (AccountId, Uid, AttachmentName, DocumentText, IsExcluded, MatchedRule)
+                VALUES (1, 7, 'alt.pdf', 'Alter Text', 1, 'Regel');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using var repo = new DocumentCacheRepository(connection);
+        var result = Assert.Single(repo.GetAllCachedResults());
+
+        Assert.True(result.IsInvoice);
+        Assert.False(result.ClassifiedManually);
+        Assert.True(result.IsExcluded);
+        Assert.Equal("Regel", result.MatchedRule);
+        Assert.Equal("Alter Text", repo.GetDocumentText(1, 7, "alt.pdf"));
+    }
+
+    [Fact]
+    public void WhenNonInvoiceIsSavedThenIsInvoiceAndMatchedRuleAreLoaded()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { IsInvoice = false, MatchedRule = "Werbung" });
+
+        var result = Assert.Single(_repo.GetAllCachedResults());
+
+        Assert.False(result.IsInvoice);
+        Assert.False(result.ClassifiedManually);
+        Assert.Equal("Werbung", result.MatchedRule);
+        Assert.Equal("Invoice text content", _repo.GetDocumentText(1, 1, "invoice.pdf"));
+    }
+
+    [Fact]
+    public void WhenUpdateClassificationCalledThenIsInvoiceIsUpdated()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { IsInvoice = false });
+
+        _repo.UpdateClassification(1, 1, "invoice.pdf", true, 12m, "2026-01-01", "Neu GmbH", "Telekom");
+        var result = Assert.Single(_repo.GetAllCachedResults());
+
+        Assert.True(result.IsInvoice);
+        Assert.Equal("Telekom", result.MatchedRule);
+
+        _repo.UpdateClassification(1, 1, "invoice.pdf", false, null, null, null, "Werbung");
+        Assert.False(_repo.GetAllCachedResults()[0].IsInvoice);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhenSetClassifiedManuallyCalledThenIsInvoiceAndFlagAreSet(bool isInvoice)
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { IsInvoice = !isInvoice });
+
+        _repo.SetClassifiedManually(1, 1, "invoice.pdf", isInvoice);
+        var result = Assert.Single(_repo.GetAllCachedResults());
+
+        Assert.Equal(isInvoice, result.IsInvoice);
+        Assert.True(result.ClassifiedManually);
+    }
+
+    [Fact]
+    public void WhenManuallyClassifiedDocumentIsSavedAgainThenManualDecisionIsKept()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { IsInvoice = false });
+        _repo.SetClassifiedManually(1, 1, "invoice.pdf", isInvoice: true);
+
+        _repo.SaveCachedDocument(CreateDoc() with { IsInvoice = false, InvoiceIssuer = "Neu" });
+        var result = Assert.Single(_repo.GetAllCachedResults());
+
+        Assert.True(result.IsInvoice);
+        Assert.True(result.ClassifiedManually);
+        Assert.Equal("Neu", result.InvoiceIssuer);
     }
 
     [Fact]

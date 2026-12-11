@@ -1,0 +1,261 @@
+using System.IO;
+using System.Net.Http;
+using System.Text;
+using InvoiceSearch.Models;
+using InvoiceSearch.Services;
+using MimeKit;
+using UglyToad.PdfPig.Content;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Fonts.Standard14Fonts;
+using UglyToad.PdfPig.Writer;
+
+namespace InvoiceSearch.Tests.Services;
+
+public class MailProcessorTests
+{
+    private sealed class FakeClassifier(Func<ClassificationInput, InvoiceAnalysis?> analyze) : IInvoiceClassifier
+    {
+        public List<ClassificationInput> Inputs { get; } = [];
+
+        public Task<InvoiceAnalysis?> AnalyzeDocumentAsync(
+            ClassificationInput input, IReadOnlyList<ClassificationRule>? customRules, CancellationToken cancellationToken)
+        {
+            Inputs.Add(input);
+            return Task.FromResult(analyze(input));
+        }
+    }
+
+    private static readonly InvoiceAnalysis s_invoice = new(true, 99.5m, "2026-01-15", "Stadtwerke");
+
+    private static FakeClassifier ClassifierByText() => new(input =>
+        input.DocumentText.Contains("offline") ? throw new HttpRequestException("Connection refused")
+        : input.DocumentText.Contains("Rechnung") ? s_invoice
+        : new InvoiceAnalysis(false, null, null, null) { MatchedRule = "Werbung" });
+
+    private static AttachmentSource Text(string fileName, string content)
+        => new(fileName, _ => Task.FromResult<MimePart?>(new TextPart("plain") { Text = content }));
+
+    private static AttachmentSource Binary(string fileName, byte[] data)
+        => new(fileName, _ => Task.FromResult<MimePart?>(new MimePart("application", "octet-stream")
+        {
+            Content = new MimeContent(new MemoryStream(data))
+        }));
+
+    private static MailToProcess Mail(uint uid, params AttachmentSource[] attachments)
+        => new(uid, "Stadtwerke <info@example.com>", "Ihre Unterlagen", new DateTime(2026, 1, 20), attachments);
+
+    private static async Task<List<CachedDocument>> CollectAsync(
+        MailProcessor processor, IEnumerable<MailToProcess> mails, CancellationToken cancellationToken = default)
+    {
+        var documents = new List<CachedDocument>();
+        await foreach (var document in processor.ProcessAsync(7, mails, cancellationToken: cancellationToken))
+            documents.Add(document);
+        return documents;
+    }
+
+    private static byte[] CreatePdf(string? text)
+    {
+        var builder = new PdfDocumentBuilder();
+        var page = builder.AddPage(PageSize.A4);
+        if (text is not null)
+        {
+            var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+            page.AddText(text, 12, new PdfPoint(50, 700), font);
+        }
+
+        return builder.Build();
+    }
+
+    [Fact]
+    public async Task WhenAttachmentsAreClassifiedThenInvoicesAndNonInvoicesAreReturned()
+    {
+        var processor = new MailProcessor(ClassifierByText(), rules: null);
+
+        var documents = await CollectAsync(processor,
+            [Mail(1, Text("rechnung.txt", "Rechnung Nr. 1"), Text("werbung.txt", "Sonderangebot"))]);
+
+        Assert.Equal(2, documents.Count);
+        var invoice = documents[0];
+        Assert.True(invoice.IsInvoice);
+        Assert.Equal(7, invoice.AccountId);
+        Assert.Equal(1u, invoice.Uid);
+        Assert.Equal("rechnung.txt", invoice.AttachmentName);
+        Assert.Equal("Rechnung Nr. 1", invoice.DocumentText);
+        Assert.Equal(99.5m, invoice.InvoiceAmount);
+        Assert.Equal("Stadtwerke", invoice.InvoiceIssuer);
+        Assert.Equal("Ihre Unterlagen", invoice.Subject);
+        Assert.NotEmpty(invoice.AttachmentData);
+
+        var nonInvoice = documents[1];
+        Assert.False(nonInvoice.IsInvoice);
+        Assert.Equal("Werbung", nonInvoice.MatchedRule);
+        Assert.Equal("Sonderangebot", nonInvoice.DocumentText);
+        Assert.Equal(1u, processor.LastCompletedUid);
+        Assert.Equal(0, processor.UncheckedAttachments);
+    }
+
+    [Fact]
+    public async Task WhenClassifierThrowsHttpRequestExceptionThenProcessingAbortsAfterLastCompleteMail()
+    {
+        var processor = new MailProcessor(ClassifierByText(), rules: null);
+        var documents = new List<CachedDocument>();
+        MailToProcess[] mails =
+        [
+            Mail(1, Text("a.txt", "Rechnung A")),
+            Mail(2, Text("b.txt", "Rechnung B"), Text("c.txt", "offline")),
+            Mail(3, Text("d.txt", "Rechnung D"))
+        ];
+
+        var ex = await Assert.ThrowsAsync<ClassifierUnavailableException>(async () =>
+        {
+            await foreach (var document in processor.ProcessAsync(7, mails))
+                documents.Add(document);
+        });
+
+        Assert.IsType<HttpRequestException>(ex.InnerException);
+        Assert.Equal(1u, processor.LastCompletedUid);
+        Assert.Equal(["a.txt"], documents.Select(d => d.AttachmentName));
+    }
+
+    [Fact]
+    public async Task WhenClassifierTimesOutThenClassifierUnavailableExceptionIsThrown()
+    {
+        var classifier = new FakeClassifier(_ => throw new TaskCanceledException("Timeout"));
+        var processor = new MailProcessor(classifier, rules: null);
+
+        await Assert.ThrowsAsync<ClassifierUnavailableException>(
+            () => CollectAsync(processor, [Mail(5, Text("a.txt", "Rechnung"))]));
+
+        Assert.Null(processor.LastCompletedUid);
+    }
+
+    [Fact]
+    public async Task WhenUserCancelsThenOperationCanceledExceptionIsThrown()
+    {
+        using var cts = new CancellationTokenSource();
+        var classifier = new FakeClassifier(_ =>
+        {
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        });
+        var processor = new MailProcessor(classifier, rules: null);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => CollectAsync(processor, [Mail(5, Text("a.txt", "Rechnung"))], cts.Token));
+
+        Assert.Null(processor.LastCompletedUid);
+    }
+
+    [Fact]
+    public async Task WhenPdfIsBrokenThenItIsCachedAsUncheckedNonInvoiceAndProcessingContinues()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+        var brokenPdf = Encoding.ASCII.GetBytes("%PDF-1.7 kaputt");
+
+        var documents = await CollectAsync(processor,
+            [Mail(1, Binary("kaputt.pdf", brokenPdf)), Mail(2, Text("b.txt", "Rechnung B"))]);
+
+        Assert.Equal(2, documents.Count);
+        Assert.False(documents[0].IsInvoice);
+        Assert.Equal(brokenPdf, documents[0].AttachmentData);
+        Assert.True(documents[1].IsInvoice);
+        Assert.Equal(1, processor.UncheckedAttachments);
+        Assert.Equal(2u, processor.LastCompletedUid);
+        Assert.Single(classifier.Inputs);
+    }
+
+    [Fact]
+    public async Task WhenClassifierAnswerIsUnusableThenDocumentIsCachedAsNonInvoiceAndCountedUnchecked()
+    {
+        var processor = new MailProcessor(new FakeClassifier(_ => null), rules: null);
+
+        var documents = await CollectAsync(processor, [Mail(1, Text("a.txt", "Rechnung"))]);
+
+        var document = Assert.Single(documents);
+        Assert.False(document.IsInvoice);
+        Assert.Equal("Rechnung", document.DocumentText);
+        Assert.Equal(1, processor.UncheckedAttachments);
+        Assert.Equal(1u, processor.LastCompletedUid);
+    }
+
+    [Fact]
+    public async Task WhenAttachmentHasNoContentThenItIsCountedUnchecked()
+    {
+        var processor = new MailProcessor(ClassifierByText(), rules: null);
+        var empty = new AttachmentSource("leer.pdf", _ => Task.FromResult<MimePart?>(null));
+
+        var documents = await CollectAsync(processor, [Mail(1, empty)]);
+
+        Assert.False(Assert.Single(documents).IsInvoice);
+        Assert.Equal(1, processor.UncheckedAttachments);
+        Assert.Equal(1u, processor.LastCompletedUid);
+    }
+
+    [Fact]
+    public async Task WhenPdfHasNoTextThenItIsCachedAndCountedWithoutAskingClassifier()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+        var scan = CreatePdf(text: null);
+
+        var documents = await CollectAsync(processor, [Mail(1, Binary("scan.pdf", scan))]);
+
+        var document = Assert.Single(documents);
+        Assert.False(document.IsInvoice);
+        Assert.Equal(scan, document.AttachmentData);
+        Assert.Equal(1, processor.PdfsWithoutText);
+        Assert.Equal(0, processor.UncheckedAttachments);
+        Assert.Empty(classifier.Inputs);
+    }
+
+    [Fact]
+    public async Task WhenPdfHasTextThenItsTextIsClassified()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+
+        var documents = await CollectAsync(processor, [Mail(1, Binary("rechnung.PDF", CreatePdf("Rechnung 2026-17")))]);
+
+        Assert.True(Assert.Single(documents).IsInvoice);
+        Assert.Contains("Rechnung 2026-17", Assert.Single(classifier.Inputs).DocumentText);
+    }
+
+    [Fact]
+    public async Task WhenTextAttachmentIsLatin1ThenUmlautsReachClassifier()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+        var part = new TextPart("plain") { Content = new MimeContent(new MemoryStream(Encoding.Latin1.GetBytes("Rechnung für Größe Ä"))) };
+        part.ContentType.Charset = "iso-8859-1";
+
+        var documents = await CollectAsync(processor,
+            [Mail(1, new AttachmentSource("rechnung.txt", _ => Task.FromResult<MimePart?>(part)))]);
+
+        Assert.Equal("Rechnung für Größe Ä", Assert.Single(classifier.Inputs).DocumentText);
+        Assert.Equal("Rechnung für Größe Ä", Assert.Single(documents).DocumentText);
+    }
+
+    [Fact]
+    public async Task WhenMailHasNoAttachmentsThenItCountsAsCompleted()
+    {
+        var processor = new MailProcessor(ClassifierByText(), rules: null);
+
+        var documents = await CollectAsync(processor, [Mail(4), Mail(9)]);
+
+        Assert.Empty(documents);
+        Assert.Equal(9u, processor.LastCompletedUid);
+        Assert.Equal(0, processor.MailsWithAttachments);
+    }
+
+    [Fact]
+    public async Task WhenMailsAreUnorderedThenTheyAreProcessedInUidOrder()
+    {
+        var processor = new MailProcessor(ClassifierByText(), rules: null);
+
+        await Assert.ThrowsAsync<ClassifierUnavailableException>(() => CollectAsync(processor,
+            [Mail(3, Text("c.txt", "Rechnung C")), Mail(1, Text("a.txt", "offline"))]));
+
+        Assert.Null(processor.LastCompletedUid);
+    }
+}
