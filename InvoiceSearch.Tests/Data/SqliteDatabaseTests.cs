@@ -29,6 +29,7 @@ public class SqliteDatabaseTests : IDisposable
         });
         var id = accounts.GetAll()[0].Id;
         accounts.SetLastSearchedUid(id, 42);
+        accounts.SetLastSearchedUid(id, 7, "Archiv");
         cache.SaveCachedDocument(new CachedDocument { AccountId = id, Uid = 42, AttachmentName = "a.pdf" });
         return id;
     }
@@ -53,6 +54,8 @@ public class SqliteDatabaseTests : IDisposable
 
         Assert.Equal(0, Count("EmailAccounts"));
         Assert.Equal(0, Count("SearchState"));
+        Assert.Equal(0, Count("FolderSearchState"));
+        Assert.Equal(0, Count("AccountFolders"));
         Assert.Equal(0, Count("CachedDocuments"));
     }
 
@@ -70,6 +73,8 @@ public class SqliteDatabaseTests : IDisposable
         }
 
         Assert.Equal(0, Count("SearchState"));
+        Assert.Equal(0, Count("FolderSearchState"));
+        Assert.Equal(0, Count("AccountFolders"));
         Assert.Equal(0, Count("CachedDocuments"));
     }
 

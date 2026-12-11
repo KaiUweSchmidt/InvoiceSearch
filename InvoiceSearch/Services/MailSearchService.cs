@@ -31,7 +31,7 @@ public sealed class MailSearchService
     public int PdfsWithoutText => _processor?.PdfsWithoutText ?? 0;
 
     /// <summary>
-    /// Gets the UidValidity of the inbox after opening.
+    /// Gets the UidValidity of the searched folder after opening.
     /// </summary>
     public uint? UidValidity { get; private set; }
 
@@ -41,12 +41,13 @@ public sealed class MailSearchService
     public bool UidValidityChanged { get; private set; }
 
     /// <summary>
-    /// Searches the INBOX of the given account and returns every supported attachment, invoice or not.
-    /// Supports incremental search via <paramref name="startAfterUid"/> and
-    /// automatic UidValidity change detection via <paramref name="expectedUidValidity"/>.
+    /// Searches one folder of the given account and returns every supported attachment, invoice or not.
+    /// Supports incremental search via <paramref name="startAfterUid"/>, which fetches only newer emails,
+    /// and automatic UidValidity change detection via <paramref name="expectedUidValidity"/>.
     /// </summary>
     public async IAsyncEnumerable<CachedDocument> SearchAccountAsync(
         EmailAccount account,
+        string folderName,
         IInvoiceClassifier classifier,
         IReadOnlyList<ClassificationRule>? classificationRules = null,
         uint? startAfterUid = null,
@@ -56,6 +57,7 @@ public sealed class MailSearchService
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(classifier);
+        ArgumentException.ThrowIfNullOrWhiteSpace(folderName);
 
         _processor = null;
         UidValidityChanged = false;
@@ -70,42 +72,51 @@ public sealed class MailSearchService
         await client.ConnectAsync(account.ImapServer, account.ImapPort, socketOptions, cancellationToken);
         await client.AuthenticateAsync(account.Username, password, cancellationToken);
 
-        var inbox = client.Inbox;
-        await inbox.OpenAsync(FolderAccess.ReadOnly, cancellationToken);
+        var folder = await client.GetFolderAsync(folderName, cancellationToken);
+        await folder.OpenAsync(FolderAccess.ReadOnly, cancellationToken);
 
-        UidValidity = inbox.UidValidity;
+        UidValidity = folder.UidValidity;
 
-        if (expectedUidValidity.HasValue && inbox.UidValidity != expectedUidValidity.Value)
+        if (expectedUidValidity.HasValue && folder.UidValidity != expectedUidValidity.Value)
         {
             UidValidityChanged = true;
             startAfterUid = null;
-            progress?.Report("UidValidity geändert – suche alle E-Mails neu...");
+            progress?.Report($"UidValidity von \"{folderName}\" geändert – suche alle E-Mails neu...");
         }
 
         var fetchItems = MessageSummaryItems.UniqueId
                        | MessageSummaryItems.Envelope
                        | MessageSummaryItems.BodyStructure;
 
-        progress?.Report($"Lade Nachrichtenübersicht ({inbox.Count} E-Mails)...");
-        var allSummaries = await inbox.FetchAsync(0, -1, fetchItems, cancellationToken);
-
-        IList<IMessageSummary> summaries = startAfterUid.HasValue
-            ? [.. allSummaries.Where(s => s.UniqueId.Id > startAfterUid.Value)]
-            : allSummaries;
-
-        progress?.Report(startAfterUid.HasValue
-            ? $"{summaries.Count} neue E-Mails seit letzter Suche..."
-            : $"{summaries.Count} E-Mails geladen...");
+        IList<IMessageSummary> summaries;
+        if (startAfterUid.HasValue)
+        {
+            progress?.Report($"Prüfe \"{folderName}\" auf neue E-Mails...");
+            summaries = startAfterUid.Value == uint.MaxValue
+                ? []
+                : [.. UidFilter.OnlyNewer(
+                    await folder.FetchAsync(
+                        new UniqueIdRange(new UniqueId(startAfterUid.Value + 1), UniqueId.MaxValue),
+                        fetchItems, cancellationToken),
+                    s => s.UniqueId.Id, startAfterUid)];
+            progress?.Report($"{summaries.Count} neue E-Mails in \"{folderName}\" seit letzter Suche...");
+        }
+        else
+        {
+            progress?.Report($"Lade Nachrichtenübersicht von \"{folderName}\" ({folder.Count} E-Mails)...");
+            summaries = await folder.FetchAsync(0, -1, fetchItems, cancellationToken);
+            progress?.Report($"{summaries.Count} E-Mails geladen...");
+        }
 
         var processor = new MailProcessor(classifier, classificationRules);
         _processor = processor;
-        var mails = summaries.Select(summary => ToMail(inbox, summary)).ToList();
+        var mails = summaries.Select(summary => ToMail(folder, summary)).ToList();
 
         await foreach (var document in processor.ProcessAsync(account.Id, mails, progress, cancellationToken))
-            yield return document;
+            yield return document with { Folder = folderName };
 
         await client.DisconnectAsync(quit: true, cancellationToken);
-        progress?.Report($"Konto \"{account.DisplayName}\" abgeschlossen – {processor.MailsWithAttachments} E-Mails mit Anhängen geprüft.");
+        progress?.Report($"Konto \"{account.DisplayName}\", Ordner \"{folderName}\" abgeschlossen – {processor.MailsWithAttachments} E-Mails mit Anhängen geprüft.");
     }
 
     private static MailToProcess ToMail(IMailFolder folder, IMessageSummary summary)

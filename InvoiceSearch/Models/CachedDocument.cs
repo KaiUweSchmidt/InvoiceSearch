@@ -6,6 +6,7 @@ namespace InvoiceSearch.Models;
 public sealed record CachedDocument
 {
     public int AccountId { get; init; }
+    public string Folder { get; init; } = EmailAccount.DefaultFolder;
     public uint Uid { get; init; }
     public string AttachmentName { get; init; } = string.Empty;
     public string DocumentText { get; init; } = string.Empty;
@@ -28,6 +29,7 @@ public sealed record CachedDocument
     public InvoiceSearchResult ToSearchResult() => new()
     {
         AccountId = AccountId,
+        Folder = Folder,
         Uid = Uid,
         From = From,
         ReceivedDate = ReceivedDate,

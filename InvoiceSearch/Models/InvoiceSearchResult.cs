@@ -6,6 +6,7 @@ namespace InvoiceSearch.Models;
 public sealed record InvoiceSearchResult
 {
     public int AccountId { get; init; }
+    public string Folder { get; init; } = EmailAccount.DefaultFolder;
     public uint Uid { get; init; }
     public string From { get; init; } = string.Empty;
     public DateTime ReceivedDate { get; init; }

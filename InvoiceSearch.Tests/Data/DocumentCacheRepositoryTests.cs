@@ -282,6 +282,18 @@ public class DocumentCacheRepositoryTests : IDisposable
         using (var cmd = connection.CreateCommand())
         {
             cmd.CommandText = """
+                CREATE TABLE EmailAccounts (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    DisplayName TEXT NOT NULL,
+                    EmailAddress TEXT NOT NULL,
+                    ImapServer TEXT NOT NULL,
+                    ImapPort INTEGER NOT NULL DEFAULT 993,
+                    UseSsl INTEGER NOT NULL DEFAULT 1,
+                    Username TEXT NOT NULL,
+                    EncryptedPassword BLOB NOT NULL
+                );
+                INSERT INTO EmailAccounts (Id, DisplayName, EmailAddress, ImapServer, Username, EncryptedPassword)
+                VALUES (1, 'Test', 'test@example.com', 'imap.example.com', 'user', X'01');
                 CREATE TABLE CachedDocuments (
                     AccountId INTEGER NOT NULL,
                     Uid INTEGER NOT NULL,
@@ -420,5 +432,105 @@ public class DocumentCacheRepositoryTests : IDisposable
         second.SaveCachedDocument(CreateDoc() with { MatchedRule = "Regel" });
 
         Assert.Equal("Regel", _repo.GetAllCachedResults()[0].MatchedRule);
+    }
+
+    [Fact]
+    public void WhenSameUidExistsInTwoFoldersThenBothAreKept()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { Folder = "INBOX", DocumentText = "inbox" });
+        _repo.SaveCachedDocument(CreateDoc() with { Folder = "Archiv", DocumentText = "archiv" });
+
+        var results = _repo.GetAllCachedResults();
+
+        Assert.Equal(2, results.Count);
+        Assert.Contains(results, r => r.Folder == "Archiv");
+        Assert.Equal("inbox", _repo.GetDocumentText(1, 1, "invoice.pdf", "INBOX"));
+        Assert.Equal("archiv", _repo.GetDocumentText(1, 1, "invoice.pdf", "Archiv"));
+    }
+
+    [Fact]
+    public void WhenDocumentIsChangedInOneFolderThenOtherFolderStaysUntouched()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { Folder = "INBOX" });
+        _repo.SaveCachedDocument(CreateDoc() with { Folder = "Archiv" });
+
+        _repo.SetExcluded(1, 1, "invoice.pdf", true, "Archiv");
+
+        Assert.False(_repo.GetAllCachedResults().Single(r => r.Folder == "INBOX").IsExcluded);
+        Assert.True(_repo.GetAllCachedResults().Single(r => r.Folder == "Archiv").IsExcluded);
+    }
+
+    [Fact]
+    public void WhenCacheIsInvalidatedForOneFolderThenOtherFoldersAreKept()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { Folder = "INBOX" });
+        _repo.SaveCachedDocument(CreateDoc() with { Folder = "Archiv" });
+
+        _repo.InvalidateCache(1, "Archiv");
+
+        Assert.Equal("INBOX", Assert.Single(_repo.GetAllCachedResults()).Folder);
+    }
+
+    [Fact]
+    public void WhenTableHasKeyWithoutFolderThenRowsMoveToInboxAndSameUidInOtherFolderIsPossible()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = """
+                CREATE TABLE EmailAccounts (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    DisplayName TEXT NOT NULL,
+                    EmailAddress TEXT NOT NULL,
+                    ImapServer TEXT NOT NULL,
+                    ImapPort INTEGER NOT NULL DEFAULT 993,
+                    UseSsl INTEGER NOT NULL DEFAULT 1,
+                    Username TEXT NOT NULL,
+                    EncryptedPassword BLOB NOT NULL
+                );
+                INSERT INTO EmailAccounts (Id, DisplayName, EmailAddress, ImapServer, Username, EncryptedPassword)
+                VALUES (1, 'Test', 'test@example.com', 'imap.example.com', 'user', X'01');
+                CREATE TABLE CachedDocuments (
+                    AccountId INTEGER NOT NULL,
+                    Uid INTEGER NOT NULL,
+                    AttachmentName TEXT NOT NULL,
+                    DocumentText TEXT NOT NULL,
+                    AttachmentData BLOB NOT NULL DEFAULT X'',
+                    "From" TEXT NOT NULL DEFAULT '',
+                    ReceivedDate TEXT NOT NULL DEFAULT '',
+                    Subject TEXT NOT NULL DEFAULT '',
+                    InvoiceAmount REAL,
+                    InvoiceDate TEXT,
+                    InvoiceIssuer TEXT,
+                    IsExcluded INTEGER NOT NULL DEFAULT 0,
+                    ExportedDate TEXT,
+                    MatchedRule TEXT,
+                    IsInvoice INTEGER NOT NULL DEFAULT 1,
+                    ClassifiedManually INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (AccountId, Uid, AttachmentName)
+                );
+                INSERT INTO CachedDocuments
+                    (AccountId, Uid, AttachmentName, DocumentText, AttachmentData, InvoiceIssuer, IsExcluded, ClassifiedManually, IsInvoice)
+                VALUES (1, 7, 'alt.pdf', 'Alter Text', X'0102', 'Alt GmbH', 1, 1, 0);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using var repo = new DocumentCacheRepository(connection);
+        var migrated = Assert.Single(repo.GetAllCachedResults());
+
+        Assert.Equal("INBOX", migrated.Folder);
+        Assert.Equal("Alt GmbH", migrated.InvoiceIssuer);
+        Assert.True(migrated.IsExcluded);
+        Assert.True(migrated.ClassifiedManually);
+        Assert.False(migrated.IsInvoice);
+        Assert.Equal([0x01, 0x02], repo.GetAttachmentData(1, 7, "alt.pdf"));
+
+        repo.SaveCachedDocument(CreateDoc(uid: 7, attachmentName: "alt.pdf") with { Folder = "Archiv" });
+        Assert.Equal(2, repo.GetAllCachedResults().Count);
+
+        using var again = new DocumentCacheRepository(connection);
+        Assert.Equal(2, again.GetAllCachedResults().Count);
     }
 }

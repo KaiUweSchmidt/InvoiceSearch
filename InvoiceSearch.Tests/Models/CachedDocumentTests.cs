@@ -96,4 +96,12 @@ public class CachedDocumentTests
         Assert.Null(result.ExportedDate);
         Assert.False(result.IsExcluded);
     }
+
+    [Fact]
+    public void WhenToSearchResultCalledThenFolderIsMapped()
+    {
+        var result = new CachedDocument { Folder = "Archiv/Rechnungen" }.ToSearchResult();
+
+        Assert.Equal("Archiv/Rechnungen", result.Folder);
+    }
 }
