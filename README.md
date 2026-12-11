@@ -34,14 +34,15 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 ### Export
 - Konfigurierbarer Standard-Ablageort für Rechnungen
 - Batch-Export aller angezeigten, noch nicht exportierten Rechnungen
-- Automatische Gruppierung in Verzeichnisse nach ausgeschriebenem Monat des Rechnungsdatums (z. B. `Januar`, `Februar`)
+- Automatische Gruppierung in Verzeichnisse nach Jahr und Monat des Rechnungsdatums (`<Jahr>\<MM Monat>`, z. B. `2026\01 Januar`); Rechnungen ohne erkennbares Datum landen in `Unbekannt`. Bereits exportierte Dateien werden nicht verschoben.
+- Dateinamen von Anhängen werden vor dem Speichern bereinigt (keine Pfadanteile, keine ungültigen Zeichen oder reservierten Windows-Namen); bei Namensgleichheit wird ` (1)`, ` (2)` … angehängt
 - Export-Zeitstempel wird pro Dokument gespeichert und in der Übersicht angezeigt
 
 ### Verwaltung & Anzeige
 - DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Regel, Exportiert
 - Manuelles Ausschließen/Einschließen einzelner Dokumente (Mehrfachauswahl)
 - Filter: Ausgeschlossene und/oder bereits exportierte Dokumente ausblenden
-- Anhänge direkt aus der App heraus öffnen
+- Anhänge direkt aus der App heraus öffnen (nur PDF und Text; jeweils in einem eigenen Unterordner unter `%TEMP%\InvoiceSearch\`, Unterordner älter als ein Tag werden beim nächsten Öffnen entfernt)
 - Fensterposition und -größe werden sitzungsübergreifend gespeichert
 
 ### Sicherheit
@@ -101,6 +102,7 @@ InvoiceSearch/
 │   └── InvoiceSearchResult.cs     # Anzeige-DTO für das DataGrid
 ├── Services/                      # Geschäftslogik
 │   ├── AppSettingsService.cs      # App-Einstellungen (Ablageort)
+│   ├── AttachmentFileService.cs   # Anhänge exportieren/öffnen, Dateinamen bereinigen
 │   ├── ClassificationRuleMatcher.cs  # Feste Anwendung der Klassifikationsregeln
 │   ├── ClassificationService.cs   # Ollama-Kommunikation & Prompt-Aufbau
 │   ├── CredentialProtector.cs     # DPAPI-Verschlüsselung

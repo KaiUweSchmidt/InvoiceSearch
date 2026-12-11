@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Data;
@@ -16,10 +15,6 @@ namespace InvoiceSearch;
 /// </summary>
 public partial class MainWindow : Window
 {
-    private static readonly string[] s_germanMonths =
-        ["Januar", "Februar", "März", "April", "Mai", "Juni",
-         "Juli", "August", "September", "Oktober", "November", "Dezember"];
-
     private readonly ObservableCollection<InvoiceSearchResult> _results = [];
     private ICollectionView _view = null!;
     private CancellationTokenSource? _cts;
@@ -261,6 +256,7 @@ public partial class MainWindow : Window
         using var cacheRepo = new DocumentCacheRepository();
         var exportTime = DateTime.Now;
         var exported = 0;
+        var failed = new List<string>();
 
         var toExport = _results
             .Where(r => !r.IsExcluded && !r.ExportedDate.HasValue)
@@ -272,12 +268,15 @@ public partial class MainWindow : Window
             if (data is null || data.Length == 0)
                 continue;
 
-            var monthDir = GetMonthDirectory(result.InvoiceDate);
-            var targetDir = Path.Combine(settings.ExportPath, monthDir);
-            Directory.CreateDirectory(targetDir);
-
-            var targetPath = GetUniqueFilePath(Path.Combine(targetDir, result.AttachmentName));
-            File.WriteAllBytes(targetPath, data);
+            try
+            {
+                AttachmentFileService.Export(settings.ExportPath, result.InvoiceDate, result.AttachmentName, data);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                failed.Add($"{AttachmentFileService.SanitizeFileName(result.AttachmentName)}: {ex.Message}");
+                continue;
+            }
 
             cacheRepo.SetExportedDate(result.AccountId, result.Uid, result.AttachmentName, exportTime);
 
@@ -291,7 +290,23 @@ public partial class MainWindow : Window
         }
 
         _view.Refresh();
-        StatusText.Text = $"{exported} Rechnung(en) exportiert nach \"{settings.ExportPath}\".";
+        StatusText.Text = failed.Count == 0
+            ? $"{exported} Rechnung(en) exportiert nach \"{settings.ExportPath}\"."
+            : $"{exported} Rechnung(en) exportiert, {failed.Count} fehlgeschlagen.";
+
+        if (failed.Count > 0)
+        {
+            const int maxListed = 5;
+            var details = string.Join("\n", failed.Take(maxListed));
+            if (failed.Count > maxListed)
+                details += $"\n… und {failed.Count - maxListed} weitere";
+
+            MessageBox.Show(
+                $"{exported} Rechnung(en) exportiert, {failed.Count} fehlgeschlagen (nicht als exportiert markiert):\n\n{details}",
+                "Export unvollständig",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
     }
 
     private void OnExcludeClick(object sender, RoutedEventArgs e) => SetSelectedExcluded(true);
@@ -327,6 +342,17 @@ public partial class MainWindow : Window
         if (ResultsGrid.SelectedItem is not InvoiceSearchResult result)
             return;
 
+        if (!AttachmentFileService.IsOpenable(result.AttachmentName))
+        {
+            MessageBox.Show(
+                $"Der Anhang \"{AttachmentFileService.SanitizeFileName(result.AttachmentName)}\" wird aus Sicherheitsgründen nicht geöffnet.\n" +
+                "Geöffnet werden nur PDF- und Textdateien (.pdf, .txt).",
+                "Anhang nicht geöffnet",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
         using var cacheRepo = new DocumentCacheRepository();
         var data = cacheRepo.GetAttachmentData(result.AccountId, result.Uid, result.AttachmentName);
 
@@ -340,10 +366,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        var tempDir = Path.Combine(Path.GetTempPath(), "InvoiceSearch");
-        Directory.CreateDirectory(tempDir);
-        var tempFile = Path.Combine(tempDir, result.AttachmentName);
-        File.WriteAllBytes(tempFile, data);
+        var tempFile = AttachmentFileService.WriteForOpening(
+            Path.Combine(Path.GetTempPath(), "InvoiceSearch"), result.AttachmentName, data);
 
         Process.Start(new ProcessStartInfo(tempFile) { UseShellExecute = true });
     }
@@ -400,37 +424,5 @@ public partial class MainWindow : Window
     {
         ReclassifyButton.IsEnabled = _results.Count > 0;
         ExportButton.IsEnabled = _results.Count > 0;
-    }
-
-    private static string GetMonthDirectory(string? invoiceDate)
-    {
-        if (!string.IsNullOrWhiteSpace(invoiceDate) &&
-            DateTime.TryParse(invoiceDate, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-        {
-            return s_germanMonths[date.Month - 1];
-        }
-
-        return "Unbekannt";
-    }
-
-    private static string GetUniqueFilePath(string path)
-    {
-        if (!File.Exists(path))
-            return path;
-
-        var dir = Path.GetDirectoryName(path)!;
-        var name = Path.GetFileNameWithoutExtension(path);
-        var ext = Path.GetExtension(path);
-        var counter = 1;
-        string candidate;
-
-        do
-        {
-            candidate = Path.Combine(dir, $"{name} ({counter}){ext}");
-            counter++;
-        }
-        while (File.Exists(candidate));
-
-        return candidate;
     }
 }
