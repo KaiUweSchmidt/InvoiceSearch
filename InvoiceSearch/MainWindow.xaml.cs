@@ -187,7 +187,9 @@ public partial class MainWindow : Window
                 InvoiceAnalysis? analysis = null;
                 try
                 {
-                    analysis = await classifier.AnalyzeDocumentTextAsync(documentText, rules, _cts.Token);
+                    analysis = await classifier.AnalyzeDocumentAsync(
+                        new ClassificationInput(documentText, result.From, result.Subject, result.AttachmentName),
+                        rules, _cts.Token);
                 }
                 catch
                 {
@@ -205,12 +207,13 @@ public partial class MainWindow : Window
                 {
                     InvoiceAmount = analysis.Amount,
                     InvoiceDate = analysis.InvoiceDate,
-                    InvoiceIssuer = analysis.Issuer
+                    InvoiceIssuer = analysis.Issuer,
+                    MatchedRule = analysis.MatchedRule
                 };
 
                 cacheRepo.UpdateClassification(
                     result.AccountId, result.Uid, result.AttachmentName,
-                    analysis.Amount, analysis.InvoiceDate, analysis.Issuer);
+                    analysis.Amount, analysis.InvoiceDate, analysis.Issuer, analysis.MatchedRule);
                 _results.Add(updated);
             }
 

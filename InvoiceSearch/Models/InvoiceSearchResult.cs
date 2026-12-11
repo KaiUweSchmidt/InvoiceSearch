@@ -16,5 +16,6 @@ public sealed record InvoiceSearchResult
     public string? InvoiceIssuer { get; init; }
     public bool IsExcluded { get; init; }
     public DateTime? ExportedDate { get; init; }
+    public string? MatchedRule { get; init; }
     public string DocumentText { get; init; } = string.Empty;
 }
