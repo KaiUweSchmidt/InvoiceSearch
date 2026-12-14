@@ -74,6 +74,12 @@ public sealed class AccountRepository : IDisposable
 
         SqliteDatabase.EnsureColumn(_connection, "EmailAccounts", "AccountType", "INTEGER NOT NULL DEFAULT 0");
         SqliteDatabase.EnsureColumn(_connection, "EmailAccounts", "OutlookProfile", "TEXT NOT NULL DEFAULT ''");
+        SqliteDatabase.EnsureColumn(_connection, "OutlookItems", "MessageId", "TEXT NOT NULL DEFAULT ''");
+        using (var index = _connection.CreateCommand())
+        {
+            index.CommandText = "CREATE INDEX IF NOT EXISTS IX_OutlookItems_MessageId ON OutlookItems (AccountId, MessageId)";
+            index.ExecuteNonQuery();
+        }
         MigrateSearchStatePerFolder();
     }
 
@@ -370,6 +376,60 @@ public sealed class AccountRepository : IDisposable
             cmd.ExecuteNonQuery();
         }
         transaction.Commit();
+    }
+
+    /// <summary>
+    /// Stores the Internet message IDs of the Outlook items of a folder where none is stored yet
+    /// (new items and items numbered before the column existed).
+    /// </summary>
+    public void SetOutlookItemMessageIds(int accountId, string folder, IEnumerable<KeyValuePair<string, string>> messageIdsByEntryId)
+    {
+        ArgumentNullException.ThrowIfNull(messageIdsByEntryId);
+
+        using var transaction = _connection.BeginTransaction();
+        foreach (var (entryId, messageId) in messageIdsByEntryId)
+        {
+            if (string.IsNullOrEmpty(messageId))
+                continue;
+
+            using var cmd = _connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = """
+                UPDATE OutlookItems SET MessageId = @messageId
+                WHERE AccountId = @accountId AND Folder = @folder AND EntryId = @entryId AND MessageId = ''
+                """;
+            cmd.Parameters.AddWithValue("@accountId", accountId);
+            cmd.Parameters.AddWithValue("@folder", folder);
+            cmd.Parameters.AddWithValue("@entryId", entryId);
+            cmd.Parameters.AddWithValue("@messageId", messageId);
+            cmd.ExecuteNonQuery();
+        }
+        transaction.Commit();
+    }
+
+    /// <summary>
+    /// Returns the folder and number of other Outlook items of the account with the same Internet message ID
+    /// whose processing is complete. Such an item is the same email, moved or copied in Outlook.
+    /// </summary>
+    public List<(string Folder, uint Uid)> FindProcessedOutlookItems(int accountId, string messageId, string excludedEntryId)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT o.Folder, o.Uid FROM OutlookItems o
+            JOIN FolderSearchState s ON s.AccountId = o.AccountId AND s.Folder = o.Folder
+            WHERE o.AccountId = @accountId AND o.MessageId = @messageId AND o.EntryId <> @entryId
+              AND o.Uid <= s.LastSearchedUid
+            ORDER BY o.Folder, o.Uid
+            """;
+        cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@messageId", messageId);
+        cmd.Parameters.AddWithValue("@entryId", excludedEntryId);
+
+        var result = new List<(string, uint)>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            result.Add((reader.GetString(0), (uint)reader.GetInt64(1)));
+        return result;
     }
 
     public void Dispose()

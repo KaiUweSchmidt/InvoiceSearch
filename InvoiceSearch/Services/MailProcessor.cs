@@ -79,7 +79,7 @@ public sealed class MailProcessor
                 MailsWithAttachments++;
                 var documents = new List<CachedDocument>(mail.Attachments.Count);
 
-                foreach (var attachment in mail.Attachments)
+                foreach (var attachment in WithUniqueNames(mail.Attachments))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     processed++;
@@ -93,6 +93,42 @@ public sealed class MailProcessor
 
             LastCompletedUid = mail.Uid;
         }
+    }
+
+    /// <summary>
+    /// The attachment name is part of the cache key, so attachments of one email with the same name would
+    /// overwrite each other. Later ones get a numbered name: "Rechnung.pdf", "Rechnung (2).pdf".
+    /// </summary>
+    public static IReadOnlyList<AttachmentSource> WithUniqueNames(IReadOnlyList<AttachmentSource> attachments)
+    {
+        ArgumentNullException.ThrowIfNull(attachments);
+
+        var used = new HashSet<string>(attachments.Select(a => a.FileName), StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<AttachmentSource>(attachments.Count);
+        foreach (var attachment in attachments)
+        {
+            if (seen.Add(attachment.FileName))
+            {
+                result.Add(attachment);
+                continue;
+            }
+
+            var extension = Path.GetExtension(attachment.FileName);
+            var name = attachment.FileName[..^extension.Length];
+            string unique;
+            var number = 2;
+            do
+            {
+                unique = $"{name} ({number++}){extension}";
+            }
+            while (!used.Add(unique));
+
+            seen.Add(unique);
+            result.Add(attachment with { FileName = unique });
+        }
+
+        return result;
     }
 
     /// <summary>

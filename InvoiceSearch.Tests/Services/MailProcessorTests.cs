@@ -67,6 +67,28 @@ public class MailProcessorTests
     }
 
     [Fact]
+    public async Task WhenEmailHasAttachmentsWithTheSameNameThenEachIsCachedUnderItsOwnName()
+    {
+        var processor = new MailProcessor(ClassifierByText(), rules: null);
+
+        var documents = await CollectAsync(processor,
+            [Mail(1, Text("Rechnung.txt", "Rechnung Nr. 1"), Text("Rechnung.txt", "Rechnung Nr. 2"), Text("Rechnung.txt", "Rechnung Nr. 3"))]);
+
+        Assert.Equal(["Rechnung.txt", "Rechnung (2).txt", "Rechnung (3).txt"], documents.Select(d => d.AttachmentName));
+        Assert.Equal(["Rechnung Nr. 1", "Rechnung Nr. 2", "Rechnung Nr. 3"], documents.Select(d => d.DocumentText));
+    }
+
+    [Fact]
+    public void WhenNumberedNameIsAlreadyTakenThenNextFreeNumberIsUsed()
+    {
+        var names = MailProcessor.WithUniqueNames(
+            [Text("a.pdf", ""), Text("a.pdf", ""), Text("a (2).pdf", ""), Text("ohne", ""), Text("ohne", "")])
+            .Select(a => a.FileName);
+
+        Assert.Equal(["a.pdf", "a (3).pdf", "a (2).pdf", "ohne", "ohne (2)"], names);
+    }
+
+    [Fact]
     public async Task WhenAttachmentsAreClassifiedThenInvoicesAndNonInvoicesAreReturned()
     {
         var processor = new MailProcessor(ClassifierByText(), rules: null);

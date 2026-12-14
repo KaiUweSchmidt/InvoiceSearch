@@ -9,6 +9,7 @@ namespace InvoiceSearch.Services;
 public static class AttachmentTextExtractor
 {
     private static readonly HashSet<string> s_textExtensions = [".txt", ".csv", ".html", ".htm", ".xml"];
+    private static readonly Encoding s_strictUtf8 = new UTF8Encoding(false, throwOnInvalidBytes: true);
 
     static AttachmentTextExtractor()
     {
@@ -30,18 +31,22 @@ public static class AttachmentTextExtractor
         => IsPdf(fileName) ? PdfTextExtractor.ExtractText(data) : DecodeText(data, charset);
 
     /// <summary>
-    /// Decodes text with the given charset, falling back to UTF-8 if it is missing or unknown.
+    /// Decodes text with the given charset. If it is missing or unknown (Outlook attachments never have one),
+    /// the charset is detected: byte order mark, else valid UTF-8, else Windows-1252.
     /// </summary>
     public static string DecodeText(byte[] data, string? charset)
     {
         ArgumentNullException.ThrowIfNull(data);
-        return GetEncoding(charset).GetString(data);
+        var encoding = GetEncoding(charset) ?? DetectEncoding(data);
+        var preamble = encoding.GetPreamble();
+        var start = preamble.Length > 0 && data.AsSpan().StartsWith(preamble) ? preamble.Length : 0;
+        return encoding.GetString(data, start, data.Length - start);
     }
 
-    private static Encoding GetEncoding(string? charset)
+    private static Encoding? GetEncoding(string? charset)
     {
         if (string.IsNullOrWhiteSpace(charset))
-            return Encoding.UTF8;
+            return null;
 
         try
         {
@@ -49,7 +54,27 @@ public static class AttachmentTextExtractor
         }
         catch (ArgumentException)
         {
+            return null;
+        }
+    }
+
+    private static Encoding DetectEncoding(byte[] data)
+    {
+        if (data is [0xEF, 0xBB, 0xBF, ..])
             return Encoding.UTF8;
+        if (data is [0xFF, 0xFE, ..])
+            return Encoding.Unicode;
+        if (data is [0xFE, 0xFF, ..])
+            return Encoding.BigEndianUnicode;
+
+        try
+        {
+            s_strictUtf8.GetCharCount(data);
+            return Encoding.UTF8;
+        }
+        catch (DecoderFallbackException)
+        {
+            return Encoding.GetEncoding(1252);
         }
     }
 }
