@@ -32,6 +32,34 @@ public class AttachmentTextExtractorTests
         Assert.Equal("Größe", AttachmentTextExtractor.DecodeText(data, charset));
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("x-unbekannt")]
+    public void WhenCharsetIsMissingAndTextIsNoValidUtf8ThenWindows1252IsUsed(string? charset)
+    {
+        byte[] data = [0x47, 0x72, 0xF6, 0xDF, 0x65, 0x20, 0x80]; // "Größe €" in Windows-1252
+
+        Assert.Equal("Größe €", AttachmentTextExtractor.DecodeText(data, charset));
+    }
+
+    [Fact]
+    public void WhenCharsetIsMissingAndTextHasUtf16BomThenUtf16IsUsedWithoutBom()
+    {
+        var data = Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes("Größe")).ToArray();
+
+        Assert.Equal("Größe", AttachmentTextExtractor.DecodeText(data, null));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("utf-8")]
+    public void WhenTextHasUtf8BomThenBomIsNotPartOfText(string? charset)
+    {
+        var data = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes("Größe")).ToArray();
+
+        Assert.Equal("Größe", AttachmentTextExtractor.DecodeText(data, charset));
+    }
+
     [Fact]
     public void WhenExtractTextCalledForTextFileThenCharsetIsUsed()
     {

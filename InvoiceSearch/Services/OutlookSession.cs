@@ -11,8 +11,10 @@ public sealed record OutlookFolderInfo(string Path, string EntryId, string Store
 
 /// <summary>
 /// An item of an Outlook folder as read from its table, before the item itself is opened.
+/// <see cref="MessageId"/> is the Internet message ID, which stays the same when the item is moved; empty if missing.
 /// </summary>
-public sealed record OutlookItemRow(string EntryId, DateTime ReceivedTime, string Subject, string Sender, string MessageClass);
+public sealed record OutlookItemRow(
+    string EntryId, DateTime ReceivedTime, string Subject, string Sender, string MessageClass, string MessageId = "");
 
 /// <summary>
 /// A supported attachment of an Outlook item; <see cref="Index"/> is its 1-based position.
@@ -47,6 +49,7 @@ public sealed class OutlookSession : IDisposable
     private const int OlUserItems = 0;
     private const int OlByValue = 1;
     private const int OlExchangePublicFolder = 2;
+    private const string PrInternetMessageId = "http://schemas.microsoft.com/mapi/proptag/0x1035001F";
 
     // Outlook was closed or crashed during the session.
     private static readonly int[] s_disconnectedHResults =
@@ -187,7 +190,7 @@ public sealed class OutlookSession : IDisposable
             table = folder.GetTable("@SQL=\"urn:schemas:httpmail:hasattachment\" = 1", OlUserItems);
             columns = table.Columns;
             columns.RemoveAll();
-            foreach (var name in new[] { "EntryID", "ReceivedTime", "Subject", "SenderName", "MessageClass" })
+            foreach (var name in new[] { "EntryID", "ReceivedTime", "Subject", "SenderName", "MessageClass", PrInternetMessageId })
                 columns.Add(name);
 
             var rows = new List<OutlookItemRow>();
@@ -202,7 +205,8 @@ public sealed class OutlookSession : IDisposable
                         values[1] is DateTime received ? received : DateTime.MinValue,
                         values[2] as string ?? string.Empty,
                         values[3] as string ?? string.Empty,
-                        values[4] as string ?? string.Empty));
+                        values[4] as string ?? string.Empty,
+                        values[5] as string ?? string.Empty));
                 }
                 finally
                 {

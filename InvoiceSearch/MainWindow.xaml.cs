@@ -95,6 +95,19 @@ public partial class MainWindow : Window
         _results.Add(result);
     }
 
+    private void ApplyRelocations(int accountId, IReadOnlyList<OutlookRelocation> relocations)
+    {
+        foreach (var relocation in relocations)
+        {
+            for (var i = 0; i < _results.Count; i++)
+            {
+                var result = _results[i];
+                if (result.AccountId == accountId && result.Folder == relocation.FromFolder && result.Uid == relocation.FromUid)
+                    _results[i] = result with { Folder = relocation.ToFolder, Uid = relocation.ToUid };
+            }
+        }
+    }
+
     private static void ShowClassifierUnavailable(ClassifierUnavailableException ex, string action)
     {
         MessageBox.Show(
@@ -150,7 +163,7 @@ public partial class MainWindow : Window
                     var uidValidity = accountRepo.GetUidValidity(account.Id, folder);
                     IMailFolderSearch searchService = outlook is null
                         ? new MailSearchService()
-                        : new OutlookSearchService(outlook, accountRepo);
+                        : new OutlookSearchService(outlook, accountRepo, cacheRepo);
                     var cacheInvalidated = false;
 
                     // Must run before the first document of this search is saved, otherwise it would delete it.
@@ -188,6 +201,9 @@ public partial class MainWindow : Window
                         uncheckedCount += searchService.UncheckedAttachments;
                         pdfsWithoutText += searchService.PdfsWithoutText;
                         InvalidateCacheIfUidValidityChanged();
+
+                        if (searchService is OutlookSearchService outlookSearch)
+                            ApplyRelocations(account.Id, outlookSearch.Relocations);
 
                         // Only emails whose attachments were all processed count; with a new UidValidity
                         // the old UID is meaningless, so start from scratch if nothing was completed.

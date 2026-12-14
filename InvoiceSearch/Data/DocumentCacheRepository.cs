@@ -337,6 +337,26 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>
+    /// Moves the documents of an email to another folder and number, keeping classification, exclusion and
+    /// export date (used when an Outlook email was moved). Documents already at the target are replaced.
+    /// Returns the number of moved documents.
+    /// </summary>
+    public int MoveDocuments(int accountId, string fromFolder, uint fromUid, string toFolder, uint toUid)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            UPDATE OR REPLACE CachedDocuments SET Folder = @toFolder, Uid = @toUid
+            WHERE AccountId = @accountId AND Folder = @fromFolder AND Uid = @fromUid
+            """;
+        cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@fromFolder", fromFolder);
+        cmd.Parameters.AddWithValue("@fromUid", (long)fromUid);
+        cmd.Parameters.AddWithValue("@toFolder", toFolder);
+        cmd.Parameters.AddWithValue("@toUid", (long)toUid);
+        return cmd.ExecuteNonQuery();
+    }
+
     public void Dispose()
     {
         if (_ownsConnection)

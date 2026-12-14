@@ -389,6 +389,63 @@ public class AccountRepositoryTests : IDisposable
         Assert.Equal(0L, Count("AccountExcludedFolders"));
     }
 
+    [Fact]
+    public void WhenOutlookItemsTableHasNoMessageIdThenColumnIsAddedAndItemsAreKept()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = """
+                CREATE TABLE OutlookItems (
+                    AccountId INTEGER NOT NULL, Folder TEXT NOT NULL, EntryId TEXT NOT NULL, Uid INTEGER NOT NULL,
+                    PRIMARY KEY (AccountId, Folder, EntryId));
+                INSERT INTO OutlookItems VALUES (1, 'A', 'AAA', 5);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using var repo = new AccountRepository(connection);
+        repo.SetOutlookItemMessageIds(1, "A", [new("AAA", "<m1@example.com>")]);
+
+        Assert.Equal(5u, repo.GetOutlookItemUids(1, "A")["AAA"]);
+        using var check = connection.CreateCommand();
+        check.CommandText = "SELECT MessageId FROM OutlookItems";
+        Assert.Equal("<m1@example.com>", check.ExecuteScalar());
+    }
+
+    [Fact]
+    public void WhenMessageIdIsAlreadyStoredThenItIsNotOverwritten()
+    {
+        _repo.Add(CreateAccount());
+        var id = _repo.GetAll()[0].Id;
+        _repo.AddOutlookItemUids(id, "A", [new("AAA", 1)]);
+        _repo.SetLastSearchedUid(id, "A", 1);
+
+        _repo.SetOutlookItemMessageIds(id, "A", [new("AAA", "<m1@example.com>")]);
+        _repo.SetOutlookItemMessageIds(id, "A", [new("AAA", "<anders@example.com>")]);
+
+        Assert.Single(_repo.FindProcessedOutlookItems(id, "<m1@example.com>", "BBB"));
+    }
+
+    [Fact]
+    public void WhenSameMessageWasProcessedInAnotherFolderThenItIsFound()
+    {
+        _repo.Add(CreateAccount());
+        var id = _repo.GetAll()[0].Id;
+        _repo.AddOutlookItemUids(id, "A", [new("AAA", 1), new("CCC", 2)]);
+        _repo.SetOutlookItemMessageIds(id, "A", [new("AAA", "<m1@example.com>"), new("CCC", "<m2@example.com>")]);
+        _repo.SetLastSearchedUid(id, "A", 1);
+        _repo.AddOutlookItemUids(id, "B", [new("BBB", 1)]);
+        _repo.SetOutlookItemMessageIds(id, "B", [new("BBB", "<m1@example.com>")]);
+
+        Assert.Equal([("A", 1u)], _repo.FindProcessedOutlookItems(id, "<m1@example.com>", "BBB"));
+        // Not completed yet (number above the search state) or the item itself: not a processed copy.
+        Assert.Empty(_repo.FindProcessedOutlookItems(id, "<m2@example.com>", "DDD"));
+        Assert.Empty(_repo.FindProcessedOutlookItems(id, "<m1@example.com>", "AAA"));
+        Assert.Empty(_repo.FindProcessedOutlookItems(id + 1, "<m1@example.com>", "BBB"));
+    }
+
     private long Count(string table)
     {
         using var cmd = _connection.CreateCommand();

@@ -9,7 +9,8 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 - Inkrementelles Laden neuer E-Mails – je Ordner holt die Suche nur Nachrichten mit einer UID oberhalb der zuletzt verarbeiteten vom Server; bereits verarbeitete Nachrichten werden nicht erneut geladen
 - Je Konto wählbare Ordner (Standard: `INBOX`), auch Unterordner wie Archiv oder Regelordner; der Suchstand wird je Ordner geführt
 - Automatische Erkennung von UidValidity-Änderungen mit Cache-Invalidierung (nur für den betroffenen Ordner)
-- Unterstützung für PDF-, TXT-, CSV-, HTML- und XML-Anhänge; Textanhänge werden mit dem Zeichensatz aus dem MIME-Teil gelesen (Standard UTF-8)
+- Unterstützung für PDF-, TXT-, CSV-, HTML- und XML-Anhänge; Textanhänge werden mit dem Zeichensatz aus dem MIME-Teil gelesen; fehlt er, erkennt die App ihn (Byte-Order-Mark, sonst UTF-8, wenn gültig, sonst Windows-1252)
+- Mehrere gleichnamige Anhänge einer E-Mail werden einzeln gespeichert, ab dem zweiten mit Nummer (`Rechnung (2).pdf`)
 - Eine E-Mail gilt erst als verarbeitet, wenn alle ihre Anhänge geprüft sind. Ist Ollama nicht erreichbar oder antwortet nicht rechtzeitig, bricht die Suche mit einer Fehlermeldung ab; die noch nicht geprüften E-Mails werden bei der nächsten Suche erneut verarbeitet
 - Einzelne defekte Anhänge (z. B. beschädigte PDF) oder unbrauchbare Antworten des Modells brechen die Suche nicht ab; die Statuszeile meldet am Ende, wie viele Anhänge nicht geprüft werden konnten
 - PDFs ohne Textebene (z. B. Scans) werden nicht klassifiziert, sondern gezählt und in der Statuszeile als „PDF(s) ohne Text übersprungen“ gemeldet; eine Texterkennung (OCR) gibt es nicht
@@ -19,8 +20,8 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 - Durchsucht werden alle Mailordner rekursiv außer den Standardordnern Gelöschte Elemente, Junk-E-Mail, Entwürfe, Postausgang, Gesendete Elemente und Synchronisierungsprobleme. Diese erkennt die App über Outlook selbst, nicht über den Namen; ein gewöhnlicher Ordner, der nur so heißt, wird durchsucht
 - Im Kontodialog lädt *Ordner laden* die Ordner aller Konten des Profils; abgewählte Ordner werden gespeichert und übersprungen, neue Ordner sind automatisch dabei
 - Zugriff nur lesend über das Outlook-Objektmodell (COM): Nichts wird verschoben, geändert oder als gelesen markiert. Läuft Outlook nicht, startet die App es im Hintergrund; läuft es mit einem anderen Profil, meldet sie das. Das neue Outlook (ohne COM) wird nicht unterstützt
-- Jede Mail mit Anhang bekommt beim ersten Sehen eine fortlaufende Nummer je Ordner; eine erneute Suche verarbeitet nur neue Mails. Neuklassifizierung, Öffnen und Export laufen über den Cache und brauchen Outlook nicht
-- Der Absender wird als Anzeigename gelesen, nicht als Adresse, damit Outlook keine Sicherheitsabfrage zeigt. Textanhänge werden als UTF-8 gelesen
+- Jede Mail mit Anhang bekommt beim ersten Sehen eine fortlaufende Nummer je Ordner; eine erneute Suche verarbeitet nur neue Mails. Eine in Outlook verschobene oder kopierte Mail (gleiche Internet-Message-ID) wird nicht erneut klassifiziert; ihre Dokumente ziehen samt Einordnung, Ausschluss und Exportdatum in den neuen Ordner um. Neuklassifizierung, Öffnen und Export laufen über den Cache und brauchen Outlook nicht
+- Der Absender wird als Anzeigename gelesen, nicht als Adresse, damit Outlook keine Sicherheitsabfrage zeigt. Den Zeichensatz von Textanhängen erkennt die App selbst, Outlook liefert keinen
 
 ### KI-gestützte Rechnungserkennung
 - Lokale Klassifizierung über [Ollama](https://ollama.com/) mit dem Llama 3-Modell – keine Cloud-Anbindung nötig
