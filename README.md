@@ -1,6 +1,6 @@
 # InvoiceSearch
 
-Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung von Rechnungen in E-Mail-Postfächern. Die App durchsucht IMAP-Konten nach PDF- und Textanhängen, extrahiert deren Text und klassifiziert sie mithilfe eines lokalen KI-Modells (Ollama/Llama 3) als Rechnung oder Nicht-Rechnung.
+Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung von Rechnungen in E-Mail-Postfächern. Die App durchsucht IMAP-Konten und Outlook-Profile nach PDF- und Textanhängen, extrahiert deren Text und klassifiziert sie mithilfe eines lokalen KI-Modells (Ollama/Llama 3) als Rechnung oder Nicht-Rechnung.
 
 ## Features
 
@@ -13,6 +13,14 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 - Eine E-Mail gilt erst als verarbeitet, wenn alle ihre Anhänge geprüft sind. Ist Ollama nicht erreichbar oder antwortet nicht rechtzeitig, bricht die Suche mit einer Fehlermeldung ab; die noch nicht geprüften E-Mails werden bei der nächsten Suche erneut verarbeitet
 - Einzelne defekte Anhänge (z. B. beschädigte PDF) oder unbrauchbare Antworten des Modells brechen die Suche nicht ab; die Statuszeile meldet am Ende, wie viele Anhänge nicht geprüft werden konnten
 - PDFs ohne Textebene (z. B. Scans) werden nicht klassifiziert, sondern gezählt und in der Statuszeile als „PDF(s) ohne Text übersprungen“ gemeldet; eine Texterkennung (OCR) gibt es nicht
+
+### Outlook-Profil als Quelle
+- Ein vorhandenes Profil des klassischen Outlook (Outlook 2013 bis Microsoft 365) wird als **ein** Eintrag in der Kontenliste angelegt. Bei jeder Suche werden alle Konten und Datendateien des Profils durchsucht (Exchange/Microsoft 365, IMAP, POP3, PST); ein später in Outlook ergänztes Konto ist automatisch dabei. Öffentliche Exchange-Ordner bleiben außen vor
+- Durchsucht werden alle Mailordner rekursiv außer den Standardordnern Gelöschte Elemente, Junk-E-Mail, Entwürfe, Postausgang, Gesendete Elemente und Synchronisierungsprobleme. Diese erkennt die App über Outlook selbst, nicht über den Namen; ein gewöhnlicher Ordner, der nur so heißt, wird durchsucht
+- Im Kontodialog lädt *Ordner laden* die Ordner aller Konten des Profils; abgewählte Ordner werden gespeichert und übersprungen, neue Ordner sind automatisch dabei
+- Zugriff nur lesend über das Outlook-Objektmodell (COM): Nichts wird verschoben, geändert oder als gelesen markiert. Läuft Outlook nicht, startet die App es im Hintergrund; läuft es mit einem anderen Profil, meldet sie das. Das neue Outlook (ohne COM) wird nicht unterstützt
+- Jede Mail mit Anhang bekommt beim ersten Sehen eine fortlaufende Nummer je Ordner; eine erneute Suche verarbeitet nur neue Mails. Neuklassifizierung, Öffnen und Export laufen über den Cache und brauchen Outlook nicht
+- Der Absender wird als Anzeigename gelesen, nicht als Adresse, damit Outlook keine Sicherheitsabfrage zeigt. Textanhänge werden als UTF-8 gelesen
 
 ### KI-gestützte Rechnungserkennung
 - Lokale Klassifizierung über [Ollama](https://ollama.com/) mit dem Llama 3-Modell – keine Cloud-Anbindung nötig
@@ -64,6 +72,7 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 
 - **Windows 10/11** (WPF-Anwendung)
 - [**.NET 10 SDK**](https://dotnet.microsoft.com/download/dotnet/10.0)
+- Für Outlook-Profile: das klassische **Outlook für Windows** mit eingerichtetem Profil
 - [**Ollama**](https://ollama.com/) lokal installiert mit dem Modell `llama3`:
   ```bash
   ollama pull llama3
@@ -79,7 +88,7 @@ dotnet run
 
 ## Erste Schritte
 
-1. **E-Mail-Konto anlegen:** *Datei → Konten* – IMAP-Server, Port, Benutzername und Passwort eingeben. Die Verbindung kann direkt getestet werden. Mit *Ordner laden* holt der Dialog die Ordner des Postfachs vom Server; per Häkchen wählst du, welche durchsucht werden (ohne Laden bleibt es bei der gespeicherten Auswahl, anfangs `INBOX`). Die Übersicht zeigt den Ordner je Dokument in der Spalte „Ordner“.
+1. **E-Mail-Konto anlegen:** *Datei → Konten* – Kontotyp wählen. Bei *Outlook-Profil* genügt das Profil (Vorgabe: Standardprofil); *Ordner laden* zeigt alle Mailordner, abgewählte werden übersprungen. Bei *IMAP* IMAP-Server, Port, Benutzername und Passwort eingeben. Die Verbindung kann direkt getestet werden. Mit *Ordner laden* holt der Dialog die Ordner des Postfachs vom Server; per Häkchen wählst du, welche durchsucht werden (ohne Laden bleibt es bei der gespeicherten Auswahl, anfangs `INBOX`). Die Übersicht zeigt den Ordner je Dokument in der Spalte „Ordner“.
 2. **Ollama starten:** Sicherstellen, dass Ollama lokal läuft (`http://localhost:11434`).
 3. **Suche starten:** Über die Toolbar *🔍 Suche starten* – neue E-Mails werden geladen, ihre Anhänge klassifiziert und gecacht.
 4. **Ablageort festlegen:** *Datei → Ablageort festlegen…* – Zielverzeichnis für den Export wählen.
@@ -91,7 +100,7 @@ dotnet run
 |---|---|
 | Framework | .NET 10, C# 14 |
 | UI | WPF (XAML + Code-behind) |
-| E-Mail | MailKit (IMAP/SSL) |
+| E-Mail | MailKit (IMAP/SSL), Outlook-Objektmodell (COM, späte Bindung) |
 | PDF-Extraktion | PdfPig |
 | KI-Klassifizierung | Ollama REST API (Llama 3) |
 | Datenbank | SQLite (Microsoft.Data.Sqlite) |
@@ -109,7 +118,7 @@ InvoiceSearch/
 ├── Models/                        # Datenmodelle (Records)
 │   ├── CachedDocument.cs          # Gecachter E-Mail-Anhang
 │   ├── ClassificationRule.cs      # Benutzerdefinierte Regel
-│   ├── EmailAccount.cs            # IMAP-Kontokonfiguration
+│   ├── EmailAccount.cs            # Kontokonfiguration (IMAP oder Outlook-Profil)
 │   ├── InvoiceAnalysis.cs         # KI-Analyseergebnis
 │   └── InvoiceSearchResult.cs     # Anzeige-DTO für das DataGrid
 ├── Services/                      # Geschäftslogik
@@ -122,7 +131,13 @@ InvoiceSearch/
 │   ├── CredentialProtector.cs     # DPAPI-Verschlüsselung
 │   ├── ImapTestService.cs         # IMAP-Verbindungstest
 │   ├── MailProcessor.cs           # Verarbeitung geholter E-Mails: Text, Klassifizierung, Fehlerzählung
+│   ├── IMailFolderSearch.cs       # Gemeinsame Schnittstelle der Ordnersuche
 │   ├── MailSearchService.cs       # IMAP-Abruf neuer E-Mails
+│   ├── OutlookFolders.cs          # Auswahl der zu durchsuchenden Outlook-Ordner
+│   ├── OutlookItemSelector.cs     # Neue Outlook-Elemente erkennen und nummerieren
+│   ├── OutlookProfiles.cs         # Outlook-Profile aus der Registry
+│   ├── OutlookSearchService.cs    # Suche in einem Outlook-Ordner
+│   ├── OutlookSession.cs          # COM-Zugriff auf Outlook (nur lesend)
 │   ├── PdfTextExtractor.cs        # PDF-Textextraktion (PdfPig)
 │   └── WindowPlacementService.cs  # Fensterposition speichern/laden
 ├── AccountDialog.xaml/.cs         # Dialog: Konto anlegen/bearbeiten
@@ -139,6 +154,6 @@ Alle lokalen Daten liegen unter `%LocalAppData%\InvoiceSearch\`:
 
 | Datei | Inhalt |
 |---|---|
-| `accounts.db` | SQLite-Datenbank (Konten mit gewählten Ordnern, Suchstand je Konto und Ordner, Dokumenten-Cache mit allen Anhängen, Klassifikationsregeln); wächst mit den Anhängen im Postfach |
+| `accounts.db` | SQLite-Datenbank (Konten mit gewählten bzw. bei Outlook abgewählten Ordnern, Nummern der Outlook-Elemente, Suchstand je Konto und Ordner, Dokumenten-Cache mit allen Anhängen, Klassifikationsregeln); wächst mit den Anhängen im Postfach |
 | `window-placement.json` | Fensterposition und -größe |
 | `app-settings.json` | App-Einstellungen (Standard-Ablageort) |

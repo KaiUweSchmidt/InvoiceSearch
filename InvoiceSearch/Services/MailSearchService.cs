@@ -10,7 +10,7 @@ namespace InvoiceSearch.Services;
 /// <summary>
 /// Fetches new emails of an account via IMAP and hands them to <see cref="MailProcessor"/>.
 /// </summary>
-public sealed class MailSearchService
+public sealed class MailSearchService : IMailFolderSearch
 {
     private MailProcessor? _processor;
 

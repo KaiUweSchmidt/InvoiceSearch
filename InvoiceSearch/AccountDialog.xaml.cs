@@ -6,11 +6,12 @@ using InvoiceSearch.Services;
 namespace InvoiceSearch;
 
 /// <summary>
-/// Dialog for adding or editing an email account with mandatory IMAP connection test.
+/// Dialog for adding or editing an IMAP account or an Outlook profile, with mandatory connection test.
 /// </summary>
 public partial class AccountDialog : Window
 {
     private readonly int _accountId;
+    private readonly EmailAccount? _existing;
     private readonly ObservableCollection<FolderChoice> _folders = [];
 
     /// <summary>
@@ -22,21 +23,145 @@ public partial class AccountDialog : Window
     {
         InitializeComponent();
         FolderList.ItemsSource = _folders;
+        _existing = existing;
+
+        foreach (var profile in OutlookProfiles.GetProfileNames())
+            OutlookProfileBox.Items.Add(profile);
+        OutlookProfileBox.Text = OutlookProfiles.GetDefaultProfileName() ?? string.Empty;
 
         if (existing is not null)
         {
             _accountId = existing.Id;
             DisplayNameBox.Text = existing.DisplayName;
-            EmailAddressBox.Text = existing.EmailAddress;
-            ImapServerBox.Text = existing.ImapServer;
-            ImapPortBox.Text = existing.ImapPort.ToString();
-            UseSslBox.IsChecked = existing.UseSsl;
-            UsernameBox.Text = existing.Username;
-            PasswordBox.Password = CredentialProtector.Unprotect(existing.EncryptedPassword);
+
+            if (existing.Type == AccountType.Outlook)
+            {
+                OutlookProfileBox.Text = existing.OutlookProfile;
+            }
+            else
+            {
+                EmailAddressBox.Text = existing.EmailAddress;
+                ImapServerBox.Text = existing.ImapServer;
+                ImapPortBox.Text = existing.ImapPort.ToString();
+                UseSslBox.IsChecked = existing.UseSsl;
+                UsernameBox.Text = existing.Username;
+                PasswordBox.Password = CredentialProtector.Unprotect(existing.EncryptedPassword);
+            }
         }
 
-        foreach (var folder in existing?.Folders ?? [EmailAccount.DefaultFolder])
-            _folders.Add(new FolderChoice(folder, true));
+        AccountTypeBox.SelectedIndex = existing?.Type == AccountType.Outlook ? 1 : 0;
+        ShowAccountType();
+    }
+
+    private bool IsOutlook => AccountTypeBox.SelectedIndex == 1;
+
+    private void OnAccountTypeChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        // Also raised while InitializeComponent builds the window.
+        if (ImapPanel is null || FolderList is null)
+            return;
+
+        ShowAccountType();
+    }
+
+    /// <summary>
+    /// Shows the fields of the selected type. The folder list means the selected folders for IMAP and
+    /// the deselected ones for Outlook, so it starts from the stored state of that type.
+    /// </summary>
+    private void ShowAccountType()
+    {
+        ImapPanel.Visibility = IsOutlook ? Visibility.Collapsed : Visibility.Visible;
+        OutlookPanel.Visibility = IsOutlook ? Visibility.Visible : Visibility.Collapsed;
+
+        _folders.Clear();
+        if (IsOutlook)
+        {
+            IReadOnlyList<string> excluded = _existing?.Type == AccountType.Outlook ? _existing.ExcludedFolders : [];
+            foreach (var folder in excluded)
+                _folders.Add(new FolderChoice(folder, false));
+        }
+        else
+        {
+            IReadOnlyList<string> selected = _existing?.Type == AccountType.Imap ? _existing.Folders : [EmailAccount.DefaultFolder];
+            foreach (var folder in selected)
+                _folders.Add(new FolderChoice(folder, true));
+        }
+    }
+
+    private bool TryReadOutlookProfile(out string profile)
+    {
+        profile = OutlookProfileBox.Text.Trim();
+        if (profile.Length > 0)
+            return true;
+
+        MessageBox.Show(
+            "Bitte ein Outlook-Profil auswählen.",
+            "Validierung",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
+        return false;
+    }
+
+    private void LoadOutlookFolders()
+    {
+        if (!TryReadOutlookProfile(out var profile))
+            return;
+
+        IsEnabled = false;
+        try
+        {
+            using var session = OutlookSession.Open(profile);
+            var names = session.GetMailFolders().Select(f => f.Path).ToList();
+
+            var excluded = _folders.Where(f => !f.IsSelected).Select(f => f.Name)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            _folders.Clear();
+
+            // A deselected folder Outlook no longer lists stays visible, so the exclusion is kept.
+            foreach (var name in names.Concat(excluded).Distinct(StringComparer.OrdinalIgnoreCase))
+                _folders.Add(new FolderChoice(name, !excluded.Contains(name)));
+        }
+        catch (OutlookUnavailableException ex)
+        {
+            MessageBox.Show(ex.Message, "Ordner laden", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            IsEnabled = true;
+        }
+    }
+
+    private void SaveOutlook()
+    {
+        if (!TryReadOutlookProfile(out var profile))
+            return;
+
+        IsEnabled = false;
+        try
+        {
+            OutlookSession.Open(profile).Dispose();
+
+            ResultAccount = new EmailAccount
+            {
+                Id = _accountId,
+                Type = AccountType.Outlook,
+                DisplayName = DisplayNameBox.Text.Trim() is { Length: > 0 } name ? name : $"Outlook ({profile})",
+                OutlookProfile = profile,
+                Folders = [],
+                ExcludedFolders = [.. _folders.Where(f => !f.IsSelected).Select(f => f.Name)]
+            };
+
+            MessageBox.Show("Verbindung zu Outlook erfolgreich!", "Verbindungstest", MessageBoxButton.OK, MessageBoxImage.Information);
+            DialogResult = true;
+        }
+        catch (OutlookUnavailableException ex)
+        {
+            MessageBox.Show(ex.Message, "Verbindungstest", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            IsEnabled = true;
+        }
     }
 
     private bool TryReadConnection(out int port)
@@ -69,6 +194,12 @@ public partial class AccountDialog : Window
 
     private async void OnLoadFoldersClick(object sender, RoutedEventArgs e)
     {
+        if (IsOutlook)
+        {
+            LoadOutlookFolders();
+            return;
+        }
+
         if (!TryReadConnection(out var port))
             return;
 
@@ -102,6 +233,12 @@ public partial class AccountDialog : Window
 
     private async void OnSaveClick(object sender, RoutedEventArgs e)
     {
+        if (IsOutlook)
+        {
+            SaveOutlook();
+            return;
+        }
+
         if (!TryReadConnection(out var port))
             return;
 

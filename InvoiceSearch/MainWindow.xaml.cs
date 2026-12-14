@@ -136,11 +136,21 @@ public partial class MainWindow : Window
         {
             foreach (var account in accounts)
             {
-                foreach (var folder in account.Folders)
+                if (account.Type == AccountType.Outlook)
+                    StatusText.Text = $"Öffne Outlook-Profil \"{account.OutlookProfile}\"...";
+
+                using var outlook = account.Type == AccountType.Outlook ? OutlookSession.Open(account.OutlookProfile) : null;
+                var folders = outlook is null
+                    ? account.Folders
+                    : OutlookFolders.SelectForSearch(outlook.GetMailFolders().Select(f => f.Path), account.ExcludedFolders);
+
+                foreach (var folder in folders)
                 {
                     var lastUid = accountRepo.GetLastSearchedUid(account.Id, folder);
                     var uidValidity = accountRepo.GetUidValidity(account.Id, folder);
-                    var searchService = new MailSearchService();
+                    IMailFolderSearch searchService = outlook is null
+                        ? new MailSearchService()
+                        : new OutlookSearchService(outlook, accountRepo);
                     var cacheInvalidated = false;
 
                     // Must run before the first document of this search is saved, otherwise it would delete it.
@@ -215,6 +225,12 @@ public partial class MainWindow : Window
         {
             ShowClassifierUnavailable(ex, "Die Suche");
             StatusText.Text = "Suche abgebrochen – Klassifizierer nicht erreichbar. "
+                + "Nicht geprüfte E-Mails werden bei der nächsten Suche erneut verarbeitet.";
+        }
+        catch (OutlookUnavailableException ex)
+        {
+            MessageBox.Show(ex.Message, "Outlook nicht verfügbar", MessageBoxButton.OK, MessageBoxImage.Error);
+            StatusText.Text = "Suche abgebrochen – Outlook nicht verfügbar. "
                 + "Nicht geprüfte E-Mails werden bei der nächsten Suche erneut verarbeitet.";
         }
         catch (Exception ex)

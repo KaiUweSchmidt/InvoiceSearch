@@ -297,6 +297,98 @@ public class AccountRepositoryTests : IDisposable
         Assert.Equal(200u, again.GetLastSearchedUid(1, "INBOX"));
     }
 
+    [Fact]
+    public void WhenDatabaseHasAccountsWithoutTypeThenTheyBecomeImapAccounts()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = """
+                CREATE TABLE EmailAccounts (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    DisplayName TEXT NOT NULL,
+                    EmailAddress TEXT NOT NULL,
+                    ImapServer TEXT NOT NULL,
+                    ImapPort INTEGER NOT NULL DEFAULT 993,
+                    UseSsl INTEGER NOT NULL DEFAULT 1,
+                    Username TEXT NOT NULL,
+                    EncryptedPassword BLOB NOT NULL
+                );
+                INSERT INTO EmailAccounts (Id, DisplayName, EmailAddress, ImapServer, Username, EncryptedPassword)
+                VALUES (1, 'Alt', 'a@example.com', 'imap.example.com', 'user', X'01');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using var repo = new AccountRepository(connection);
+        var account = Assert.Single(repo.GetAll());
+
+        Assert.Equal(AccountType.Imap, account.Type);
+        Assert.Equal(string.Empty, account.OutlookProfile);
+        Assert.Equal("imap.example.com", account.ImapServer);
+        Assert.Empty(account.ExcludedFolders);
+    }
+
+    [Fact]
+    public void WhenOutlookAccountIsSavedThenTypeProfileAndExcludedFoldersAreReturned()
+    {
+        _repo.Add(new EmailAccount
+        {
+            Type = AccountType.Outlook,
+            DisplayName = "Outlook",
+            OutlookProfile = "o365",
+            Folders = [],
+            ExcludedFolders = [@"\\a@example.com\Posteingang\Privat", @"\\Archiv\Alt"]
+        });
+
+        var account = Assert.Single(_repo.GetAll());
+
+        Assert.Equal(AccountType.Outlook, account.Type);
+        Assert.Equal("o365", account.OutlookProfile);
+        Assert.Equal([@"\\a@example.com\Posteingang\Privat", @"\\Archiv\Alt"], account.ExcludedFolders.Order());
+    }
+
+    [Fact]
+    public void WhenOutlookAccountIsUpdatedThenExcludedFoldersAreReplaced()
+    {
+        _repo.Add(new EmailAccount { Type = AccountType.Outlook, OutlookProfile = "o365", ExcludedFolders = [@"\\x\A"] });
+        var account = _repo.GetAll()[0];
+
+        _repo.Update(account with { ExcludedFolders = [@"\\x\B"] });
+
+        Assert.Equal([@"\\x\B"], _repo.GetAll()[0].ExcludedFolders);
+    }
+
+    [Fact]
+    public void WhenOutlookItemUidsAreAddedThenTheyAreReturnedPerFolder()
+    {
+        _repo.Add(CreateAccount());
+        var id = _repo.GetAll()[0].Id;
+
+        _repo.AddOutlookItemUids(id, @"\\x\Posteingang", [new("AAA", 1), new("BBB", 2)]);
+        _repo.AddOutlookItemUids(id, @"\\x\Archiv", [new("AAA", 1)]);
+
+        var inbox = _repo.GetOutlookItemUids(id, @"\\x\Posteingang");
+        Assert.Equal(2, inbox.Count);
+        Assert.Equal(2u, inbox["BBB"]);
+        Assert.Single(_repo.GetOutlookItemUids(id, @"\\x\Archiv"));
+        Assert.Empty(_repo.GetOutlookItemUids(id, @"\\x\Anderer"));
+    }
+
+    [Fact]
+    public void WhenOutlookAccountIsDeletedThenItemsAndExcludedFoldersAreRemoved()
+    {
+        _repo.Add(new EmailAccount { Type = AccountType.Outlook, OutlookProfile = "o365", ExcludedFolders = [@"\\x\A"] });
+        var id = _repo.GetAll()[0].Id;
+        _repo.AddOutlookItemUids(id, @"\\x\B", [new("AAA", 1)]);
+
+        _repo.Delete(id);
+
+        Assert.Equal(0L, Count("OutlookItems"));
+        Assert.Equal(0L, Count("AccountExcludedFolders"));
+    }
+
     private long Count(string table)
     {
         using var cmd = _connection.CreateCommand();

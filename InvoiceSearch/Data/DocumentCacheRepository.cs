@@ -119,26 +119,10 @@ public sealed class DocumentCacheRepository : IDisposable
             """;
         cmd.ExecuteNonQuery();
         transaction.Commit();
-
     }
 
-    /// <summary>
-    /// Adds a column to a table created by an older version, keeping existing rows.
-    /// </summary>
     private void EnsureColumn(string table, string column, string definition)
-    {
-        using (var check = _connection.CreateCommand())
-        {
-            check.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = @column";
-            check.Parameters.AddWithValue("@column", column);
-            if ((long)check.ExecuteScalar()! > 0)
-                return;
-        }
-
-        using var alter = _connection.CreateCommand();
-        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition}";
-        alter.ExecuteNonQuery();
-    }
+        => SqliteDatabase.EnsureColumn(_connection, table, column, definition);
 
     /// <summary>
     /// Saves or updates a cached document with all data. A manual invoice/non-invoice decision

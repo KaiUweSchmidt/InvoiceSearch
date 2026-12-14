@@ -54,10 +54,26 @@ public sealed class AccountRepository : IDisposable
                 Folder TEXT NOT NULL,
                 PRIMARY KEY (AccountId, Folder),
                 FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS AccountExcludedFolders (
+                AccountId INTEGER NOT NULL,
+                Folder TEXT NOT NULL,
+                PRIMARY KEY (AccountId, Folder),
+                FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS OutlookItems (
+                AccountId INTEGER NOT NULL,
+                Folder TEXT NOT NULL,
+                EntryId TEXT NOT NULL,
+                Uid INTEGER NOT NULL,
+                PRIMARY KEY (AccountId, Folder, EntryId),
+                FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
             )
             """;
         cmd.ExecuteNonQuery();
 
+        SqliteDatabase.EnsureColumn(_connection, "EmailAccounts", "AccountType", "INTEGER NOT NULL DEFAULT 0");
+        SqliteDatabase.EnsureColumn(_connection, "EmailAccounts", "OutlookProfile", "TEXT NOT NULL DEFAULT ''");
         MigrateSearchStatePerFolder();
     }
 
@@ -99,7 +115,8 @@ public sealed class AccountRepository : IDisposable
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            SELECT Id, DisplayName, EmailAddress, ImapServer, ImapPort, UseSsl, Username, EncryptedPassword
+            SELECT Id, DisplayName, EmailAddress, ImapServer, ImapPort, UseSsl, Username, EncryptedPassword,
+                   AccountType, OutlookProfile
             FROM EmailAccounts
             ORDER BY DisplayName
             """;
@@ -117,19 +134,29 @@ public sealed class AccountRepository : IDisposable
                 ImapPort = reader.GetInt32(4),
                 UseSsl = reader.GetBoolean(5),
                 Username = reader.GetString(6),
-                EncryptedPassword = (byte[])reader[7]
+                EncryptedPassword = (byte[])reader[7],
+                Type = (AccountType)reader.GetInt32(8),
+                OutlookProfile = reader.GetString(9)
             });
         }
         reader.Close();
 
-        var folders = GetFoldersByAccount();
-        return [.. accounts.Select(a => folders.TryGetValue(a.Id, out var list) ? a with { Folders = list } : a)];
+        var folders = GetFoldersByAccount("AccountFolders");
+        var excluded = GetFoldersByAccount("AccountExcludedFolders");
+        return
+        [
+            .. accounts.Select(a => a with
+            {
+                Folders = folders.TryGetValue(a.Id, out var list) ? list : a.Folders,
+                ExcludedFolders = excluded.TryGetValue(a.Id, out var ex) ? ex : []
+            })
+        ];
     }
 
-    private Dictionary<int, List<string>> GetFoldersByAccount()
+    private Dictionary<int, List<string>> GetFoldersByAccount(string table)
     {
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "SELECT AccountId, Folder FROM AccountFolders ORDER BY Folder";
+        cmd.CommandText = $"SELECT AccountId, Folder FROM {table} ORDER BY Folder";
 
         var result = new Dictionary<int, List<string>>();
         using var reader = cmd.ExecuteReader();
@@ -144,11 +171,17 @@ public sealed class AccountRepository : IDisposable
         return result;
     }
 
-    private void ReplaceFolders(int accountId, IReadOnlyList<string> folders)
+    private void ReplaceFolders(int accountId, EmailAccount account)
+    {
+        ReplaceFolders("AccountFolders", accountId, account.Folders);
+        ReplaceFolders("AccountExcludedFolders", accountId, account.ExcludedFolders);
+    }
+
+    private void ReplaceFolders(string table, int accountId, IReadOnlyList<string> folders)
     {
         using (var delete = _connection.CreateCommand())
         {
-            delete.CommandText = "DELETE FROM AccountFolders WHERE AccountId = @accountId";
+            delete.CommandText = $"DELETE FROM {table} WHERE AccountId = @accountId";
             delete.Parameters.AddWithValue("@accountId", accountId);
             delete.ExecuteNonQuery();
         }
@@ -156,7 +189,7 @@ public sealed class AccountRepository : IDisposable
         foreach (var folder in folders.Where(f => !string.IsNullOrWhiteSpace(f)).Distinct())
         {
             using var insert = _connection.CreateCommand();
-            insert.CommandText = "INSERT INTO AccountFolders (AccountId, Folder) VALUES (@accountId, @folder)";
+            insert.CommandText = $"INSERT INTO {table} (AccountId, Folder) VALUES (@accountId, @folder)";
             insert.Parameters.AddWithValue("@accountId", accountId);
             insert.Parameters.AddWithValue("@folder", folder);
             insert.ExecuteNonQuery();
@@ -172,15 +205,16 @@ public sealed class AccountRepository : IDisposable
 
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO EmailAccounts (DisplayName, EmailAddress, ImapServer, ImapPort, UseSsl, Username, EncryptedPassword)
-            VALUES (@displayName, @email, @server, @port, @ssl, @username, @password)
+            INSERT INTO EmailAccounts
+                (DisplayName, EmailAddress, ImapServer, ImapPort, UseSsl, Username, EncryptedPassword, AccountType, OutlookProfile)
+            VALUES (@displayName, @email, @server, @port, @ssl, @username, @password, @type, @profile)
             """;
         AddAccountParameters(cmd, account);
         cmd.ExecuteNonQuery();
 
         using var idCmd = _connection.CreateCommand();
         idCmd.CommandText = "SELECT last_insert_rowid()";
-        ReplaceFolders((int)(long)idCmd.ExecuteScalar()!, account.Folders);
+        ReplaceFolders((int)(long)idCmd.ExecuteScalar()!, account);
     }
 
     /// <summary>
@@ -199,14 +233,16 @@ public sealed class AccountRepository : IDisposable
                 ImapPort = @port,
                 UseSsl = @ssl,
                 Username = @username,
-                EncryptedPassword = @password
+                EncryptedPassword = @password,
+                AccountType = @type,
+                OutlookProfile = @profile
             WHERE Id = @id
             """;
         cmd.Parameters.AddWithValue("@id", account.Id);
         AddAccountParameters(cmd, account);
         cmd.ExecuteNonQuery();
 
-        ReplaceFolders(account.Id, account.Folders);
+        ReplaceFolders(account.Id, account);
     }
 
     /// <summary>
@@ -219,7 +255,7 @@ public sealed class AccountRepository : IDisposable
         deleteCache.Parameters.AddWithValue("@id", id);
         deleteCache.ExecuteNonQuery();
 
-        foreach (var table in new[] { "SearchState", "FolderSearchState", "AccountFolders" })
+        foreach (var table in new[] { "SearchState", "FolderSearchState", "AccountFolders", "AccountExcludedFolders", "OutlookItems" })
         {
             using var deleteState = _connection.CreateCommand();
             deleteState.CommandText = $"DELETE FROM {table} WHERE AccountId = @id";
@@ -293,6 +329,49 @@ public sealed class AccountRepository : IDisposable
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>
+    /// Returns the numbers assigned to the Outlook items of a folder, keyed by EntryID. Outlook items
+    /// have no IMAP UID, so each gets a number when first seen; cache and search state then work as for IMAP.
+    /// </summary>
+    public Dictionary<string, uint> GetOutlookItemUids(int accountId, string folder)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT EntryId, Uid FROM OutlookItems WHERE AccountId = @accountId AND Folder = @folder";
+        cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
+
+        var result = new Dictionary<string, uint>(StringComparer.Ordinal);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            result[reader.GetString(0)] = (uint)reader.GetInt64(1);
+        return result;
+    }
+
+    /// <summary>
+    /// Stores newly assigned numbers of Outlook items in one transaction.
+    /// </summary>
+    public void AddOutlookItemUids(int accountId, string folder, IEnumerable<KeyValuePair<string, uint>> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        using var transaction = _connection.BeginTransaction();
+        foreach (var (entryId, uid) in items)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.Transaction = transaction;
+            cmd.CommandText = """
+                INSERT INTO OutlookItems (AccountId, Folder, EntryId, Uid)
+                VALUES (@accountId, @folder, @entryId, @uid)
+                """;
+            cmd.Parameters.AddWithValue("@accountId", accountId);
+            cmd.Parameters.AddWithValue("@folder", folder);
+            cmd.Parameters.AddWithValue("@entryId", entryId);
+            cmd.Parameters.AddWithValue("@uid", (long)uid);
+            cmd.ExecuteNonQuery();
+        }
+        transaction.Commit();
+    }
+
     public void Dispose()
     {
         if (_ownsConnection)
@@ -301,6 +380,8 @@ public sealed class AccountRepository : IDisposable
 
     private static void AddAccountParameters(SqliteCommand cmd, EmailAccount account)
     {
+        cmd.Parameters.AddWithValue("@type", (int)account.Type);
+        cmd.Parameters.AddWithValue("@profile", account.OutlookProfile);
         cmd.Parameters.AddWithValue("@displayName", account.DisplayName);
         cmd.Parameters.AddWithValue("@email", account.EmailAddress);
         cmd.Parameters.AddWithValue("@server", account.ImapServer);

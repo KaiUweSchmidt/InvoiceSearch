@@ -18,9 +18,9 @@
             <ListView.View>
                 <GridView>
                     <GridViewColumn Header="Anzeigename" Width="140" DisplayMemberBinding="{Binding DisplayName}"/>
-                    <GridViewColumn Header="E-Mail" Width="180" DisplayMemberBinding="{Binding EmailAddress}"/>
-                    <GridViewColumn Header="IMAP-Server" Width="150" DisplayMemberBinding="{Binding ImapServer}"/>
-                    <GridViewColumn Header="Port" Width="60" DisplayMemberBinding="{Binding ImapPort}"/>
+                    <GridViewColumn Header="Typ" Width="100" DisplayMemberBinding="{Binding TypeDisplayName}"/>
+                    <GridViewColumn Header="E-Mail" Width="160" DisplayMemberBinding="{Binding EmailAddress}"/>
+                    <GridViewColumn Header="Server / Profil" Width="170" DisplayMemberBinding="{Binding SourceDisplayName}"/>
                 </GridView>
             </ListView.View>
         </ListView>
