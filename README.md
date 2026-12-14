@@ -1,37 +1,68 @@
 # InvoiceSearch
 
-Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung von Rechnungen in E-Mail-Postfächern. Die App durchsucht IMAP-Konten nach PDF-Anhängen, extrahiert deren Text und klassifiziert sie mithilfe eines lokalen KI-Modells (Ollama/Llama 3) als Rechnung oder Nicht-Rechnung.
+Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung von Rechnungen in E-Mail-Postfächern. Die App durchsucht IMAP-Konten und Outlook-Profile nach PDF- und Textanhängen, extrahiert deren Text und klassifiziert sie mithilfe eines lokalen KI-Modells (Ollama/Llama 3) als Rechnung oder Nicht-Rechnung.
 
 ## Features
 
 ### E-Mail-Anbindung (IMAP)
 - Verbindung zu beliebig vielen E-Mail-Konten über IMAP/SSL (MailKit)
-- Inkrementelles Laden neuer E-Mails – bereits verarbeitete Nachrichten werden übersprungen
-- Automatische Erkennung von UidValidity-Änderungen mit Cache-Invalidierung
-- Unterstützung für PDF-, TXT-, CSV-, HTML- und XML-Anhänge
+- Inkrementelles Laden neuer E-Mails – je Ordner holt die Suche nur Nachrichten mit einer UID oberhalb der zuletzt verarbeiteten vom Server; bereits verarbeitete Nachrichten werden nicht erneut geladen
+- Je Konto wählbare Ordner (Standard: `INBOX`), auch Unterordner wie Archiv oder Regelordner; der Suchstand wird je Ordner geführt
+- Automatische Erkennung von UidValidity-Änderungen mit Cache-Invalidierung (nur für den betroffenen Ordner)
+- Unterstützung für PDF-, TXT-, CSV-, HTML- und XML-Anhänge; Textanhänge werden mit dem Zeichensatz aus dem MIME-Teil gelesen; fehlt er, erkennt die App ihn (Byte-Order-Mark, sonst UTF-8, wenn gültig, sonst Windows-1252)
+- Mehrere gleichnamige Anhänge einer E-Mail werden einzeln gespeichert, ab dem zweiten mit Nummer (`Rechnung (2).pdf`)
+- Eine E-Mail gilt erst als verarbeitet, wenn alle ihre Anhänge geprüft sind. Ist Ollama nicht erreichbar oder antwortet nicht rechtzeitig, bricht die Suche mit einer Fehlermeldung ab; die noch nicht geprüften E-Mails werden bei der nächsten Suche erneut verarbeitet
+- Einzelne defekte Anhänge (z. B. beschädigte PDF) oder unbrauchbare Antworten des Modells brechen die Suche nicht ab; die Statuszeile meldet am Ende, wie viele Anhänge nicht geprüft werden konnten
+- PDFs ohne Textebene (z. B. Scans) werden nicht klassifiziert, sondern gezählt und in der Statuszeile als „PDF(s) ohne Text übersprungen“ gemeldet; eine Texterkennung (OCR) gibt es nicht
+
+### Outlook-Profil als Quelle
+- Ein vorhandenes Profil des klassischen Outlook (Outlook 2013 bis Microsoft 365) wird als **ein** Eintrag in der Kontenliste angelegt. Bei jeder Suche werden alle Konten und Datendateien des Profils durchsucht (Exchange/Microsoft 365, IMAP, POP3, PST); ein später in Outlook ergänztes Konto ist automatisch dabei. Öffentliche Exchange-Ordner bleiben außen vor
+- Durchsucht werden alle Mailordner rekursiv außer den Standardordnern Gelöschte Elemente, Junk-E-Mail, Entwürfe, Postausgang, Gesendete Elemente und Synchronisierungsprobleme. Diese erkennt die App über Outlook selbst, nicht über den Namen; ein gewöhnlicher Ordner, der nur so heißt, wird durchsucht
+- Im Kontodialog lädt *Ordner laden* die Ordner aller Konten des Profils; abgewählte Ordner werden gespeichert und übersprungen, neue Ordner sind automatisch dabei
+- Zugriff nur lesend über das Outlook-Objektmodell (COM): Nichts wird verschoben, geändert oder als gelesen markiert. Läuft Outlook nicht, startet die App es im Hintergrund; läuft es mit einem anderen Profil, meldet sie das. Das neue Outlook (ohne COM) wird nicht unterstützt
+- Jede Mail mit Anhang bekommt beim ersten Sehen eine fortlaufende Nummer je Ordner; eine erneute Suche verarbeitet nur neue Mails. Eine in Outlook verschobene oder kopierte Mail (gleiche Internet-Message-ID) wird nicht erneut klassifiziert; ihre Dokumente ziehen samt Einordnung, Ausschluss und Exportdatum in den neuen Ordner um. Neuklassifizierung, Öffnen und Export laufen über den Cache und brauchen Outlook nicht
+- Der Absender wird als Anzeigename gelesen, nicht als Adresse, damit Outlook keine Sicherheitsabfrage zeigt. Den Zeichensatz von Textanhängen erkennt die App selbst, Outlook liefert keinen
 
 ### KI-gestützte Rechnungserkennung
 - Lokale Klassifizierung über [Ollama](https://ollama.com/) mit dem Llama 3-Modell – keine Cloud-Anbindung nötig
 - Erkennung von Rechnungsbetrag, Rechnungsdatum und Rechnungsersteller
 - Umfangreiche Ausschlussliste (Gehaltsabrechnungen, Versicherungsbescheide, Angebote, Kontoauszüge u. v. m.)
-- Benutzerdefinierte Klassifikationsregeln zur Feinsteuerung der Erkennung
+- Benutzerdefinierte Klassifikationsregeln zur Feinsteuerung der Erkennung (siehe [Klassifikationsregeln](#klassifikationsregeln))
+
+### Klassifikationsregeln
+Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Aktion an. Sie werden fest vor dem KI-Modell angewendet, das Ergebnis hängt also nicht vom Modell ab:
+
+- **Muster:** Standard ist ein Textteil, Groß-/Kleinschreibung egal (`gehaltsabrechnung` trifft „Ihre Gehaltsabrechnung“). Ein Muster in Schrägstrichen ist ein regulärer Ausdruck, ebenfalls ohne Beachtung der Groß-/Kleinschreibung (`/RE-\d{4}-\d+/`). Ungültige Ausdrücke weist der Dialog beim Speichern zurück.
+- **Geprüft werden** Dokumenttext, Absender, Betreff und Anhangsname.
+- **Ausschließen:** Das Dokument gilt als keine Rechnung, das Modell wird gar nicht erst gefragt.
+- **Einschließen:** Das Dokument gilt als Rechnung; das Modell ermittelt nur noch Betrag, Datum und Aussteller.
+- **Vorrang:** Ausschließen geht vor Einschließen. Greift keine Regel, entscheidet das Modell wie bisher; die Regeln stehen dann zusätzlich als Hinweis im Prompt.
+- Welche Regel gegriffen hat, zeigt die Spalte *Regel* in der Übersicht. Bei *Neu klassifizieren* werden die aktuellen Regeln erneut angewendet.
 
 ### Dokumenten-Cache
-- Alle E-Mail-Anhänge werden lokal in einer SQLite-Datenbank zwischengespeichert
+- Alle unterstützten Anhänge werden mit Inhalt und extrahiertem Text lokal in der SQLite-Datenbank gespeichert, auch die, die nicht als Rechnung erkannt wurden (mit „keine Rechnung“ und ggf. der Regel, die gegriffen hat). Nicht prüfbare Anhänge und PDFs ohne Text landen ebenfalls im Cache, damit du sie über den Filter findest und von Hand einordnen kannst
 - Klassifizierungsergebnisse werden persistent gespeichert und beim Start automatisch geladen
-- Erneute Klassifizierung ohne Server-Zugriff möglich
+- **Speicherbedarf:** Da jeder Anhang vollständig in `accounts.db` liegt, wächst die Datenbank etwa um die Größe aller unterstützten Anhänge im Postfach. Eine Obergrenze oder automatische Bereinigung gibt es nicht
+
+### Neuklassifizierung
+- *🔄 Neu klassifizieren* prüft alle gecachten Dokumente erneut mit den aktuellen Klassifikationsregeln und dem Modell, ohne Zugriff auf den Mailserver. Ein zuvor abgelehntes Dokument kann so nach einer Regeländerung zur Rechnung werden und umgekehrt; gelöscht wird dabei nichts
+- Von Hand eingeordnete Dokumente (siehe [Verwaltung & Anzeige](#verwaltung--anzeige)) bleiben unverändert
+- Dokumente ohne Text werden übersprungen; ist Ollama nicht erreichbar, bricht die Neuklassifizierung mit einer Fehlermeldung ab
 
 ### Export
 - Konfigurierbarer Standard-Ablageort für Rechnungen
-- Batch-Export aller angezeigten, noch nicht exportierten Rechnungen
-- Automatische Gruppierung in Verzeichnisse nach ausgeschriebenem Monat des Rechnungsdatums (z. B. `Januar`, `Februar`)
+- Batch-Export aller nicht ausgeschlossenen, noch nicht exportierten Rechnungen (Dokumente, die keine Rechnung sind, werden nie exportiert)
+- Automatische Gruppierung in Verzeichnisse nach Jahr und Monat des Rechnungsdatums (`<Jahr>\<MM Monat>`, z. B. `2026\01 Januar`); Rechnungen ohne erkennbares Datum landen in `Unbekannt`. Bereits exportierte Dateien werden nicht verschoben.
+- Dateinamen von Anhängen werden vor dem Speichern bereinigt (keine Pfadanteile, keine ungültigen Zeichen oder reservierten Windows-Namen); bei Namensgleichheit wird ` (1)`, ` (2)` … angehängt
 - Export-Zeitstempel wird pro Dokument gespeichert und in der Übersicht angezeigt
 
 ### Verwaltung & Anzeige
-- DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Exportiert
-- Manuelles Ausschließen/Einschließen einzelner Dokumente (Mehrfachauswahl)
+- DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Regel, Exportiert
+- Die Übersicht zeigt standardmäßig nur Rechnungen. Mit *Auch Nicht-Rechnungen zeigen* erscheinen alle gecachten Dokumente, dazu die Spalte *Rechnung*
+- Manuelles Einordnen per Kontextmenü (Mehrfachauswahl): *Als Rechnung markieren* / *Als keine Rechnung markieren*. Die Entscheidung bleibt bei *Neu klassifizieren* und bei erneuter Suche erhalten
+- Manuelles Ausschließen/Einschließen einzelner Dokumente vom Export (Mehrfachauswahl), unabhängig davon, ob ein Dokument als Rechnung gilt
 - Filter: Ausgeschlossene und/oder bereits exportierte Dokumente ausblenden
-- Anhänge direkt aus der App heraus öffnen
+- Anhänge direkt aus der App heraus öffnen (nur PDF und Text; jeweils in einem eigenen Unterordner unter `%TEMP%\InvoiceSearch\`, Unterordner älter als ein Tag werden beim nächsten Öffnen entfernt)
 - Fensterposition und -größe werden sitzungsübergreifend gespeichert
 
 ### Sicherheit
@@ -42,6 +73,7 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 
 - **Windows 10/11** (WPF-Anwendung)
 - [**.NET 10 SDK**](https://dotnet.microsoft.com/download/dotnet/10.0)
+- Für Outlook-Profile: das klassische **Outlook für Windows** mit eingerichtetem Profil
 - [**Ollama**](https://ollama.com/) lokal installiert mit dem Modell `llama3`:
   ```bash
   ollama pull llama3
@@ -57,11 +89,11 @@ dotnet run
 
 ## Erste Schritte
 
-1. **E-Mail-Konto anlegen:** *Datei → Konten* – IMAP-Server, Port, Benutzername und Passwort eingeben. Die Verbindung kann direkt getestet werden.
+1. **E-Mail-Konto anlegen:** *Datei → Konten* – Kontotyp wählen. Bei *Outlook-Profil* genügt das Profil (Vorgabe: Standardprofil); *Ordner laden* zeigt alle Mailordner, abgewählte werden übersprungen. Bei *IMAP* IMAP-Server, Port, Benutzername und Passwort eingeben. Die Verbindung kann direkt getestet werden. Mit *Ordner laden* holt der Dialog die Ordner des Postfachs vom Server; per Häkchen wählst du, welche durchsucht werden (ohne Laden bleibt es bei der gespeicherten Auswahl, anfangs `INBOX`). Die Übersicht zeigt den Ordner je Dokument in der Spalte „Ordner“.
 2. **Ollama starten:** Sicherstellen, dass Ollama lokal läuft (`http://localhost:11434`).
-3. **Suche starten:** Über die Toolbar *🔍 Suche starten* – E-Mails werden geladen, gecacht und klassifiziert.
+3. **Suche starten:** Über die Toolbar *🔍 Suche starten* – neue E-Mails werden geladen, ihre Anhänge klassifiziert und gecacht.
 4. **Ablageort festlegen:** *Datei → Ablageort festlegen…* – Zielverzeichnis für den Export wählen.
-5. **Exportieren:** *📁 Exportieren* – Alle angezeigten Rechnungen werden in den Ablageort exportiert.
+5. **Exportieren:** *📁 Exportieren* – Alle nicht ausgeschlossenen, noch nicht exportierten Rechnungen werden in den Ablageort exportiert.
 
 ## Technologie-Stack
 
@@ -69,7 +101,7 @@ dotnet run
 |---|---|
 | Framework | .NET 10, C# 14 |
 | UI | WPF (XAML + Code-behind) |
-| E-Mail | MailKit (IMAP/SSL) |
+| E-Mail | MailKit (IMAP/SSL), Outlook-Objektmodell (COM, späte Bindung) |
 | PDF-Extraktion | PdfPig |
 | KI-Klassifizierung | Ollama REST API (Llama 3) |
 | Datenbank | SQLite (Microsoft.Data.Sqlite) |
@@ -82,19 +114,31 @@ InvoiceSearch/
 ├── Data/                          # SQLite-Repositories
 │   ├── AccountRepository.cs       # E-Mail-Konten CRUD
 │   ├── ClassificationRuleRepository.cs  # Klassifikationsregeln CRUD
-│   └── DocumentCacheRepository.cs # Dokumenten-Cache mit Schemamigration
+│   ├── DocumentCacheRepository.cs # Dokumenten-Cache mit Schemamigration
+│   └── SqliteDatabase.cs          # Öffnet die Datenbank (Fremdschlüssel aktiv)
 ├── Models/                        # Datenmodelle (Records)
 │   ├── CachedDocument.cs          # Gecachter E-Mail-Anhang
 │   ├── ClassificationRule.cs      # Benutzerdefinierte Regel
-│   ├── EmailAccount.cs            # IMAP-Kontokonfiguration
+│   ├── EmailAccount.cs            # Kontokonfiguration (IMAP oder Outlook-Profil)
 │   ├── InvoiceAnalysis.cs         # KI-Analyseergebnis
 │   └── InvoiceSearchResult.cs     # Anzeige-DTO für das DataGrid
 ├── Services/                      # Geschäftslogik
 │   ├── AppSettingsService.cs      # App-Einstellungen (Ablageort)
-│   ├── ClassificationService.cs   # Ollama-Kommunikation & Prompt-Aufbau
+│   ├── AttachmentFileService.cs   # Anhänge exportieren/öffnen, Dateinamen bereinigen
+│   ├── AttachmentTextExtractor.cs # Unterstützte Anhänge, Text mit Zeichensatz decodieren
+│   ├── ClassificationRuleMatcher.cs  # Feste Anwendung der Klassifikationsregeln
+│   ├── ClassificationService.cs   # Ollama-Kommunikation & Prompt-Aufbau (IInvoiceClassifier)
+│   ├── ClassifierUnavailableException.cs  # Ausfall des Klassifizierers
 │   ├── CredentialProtector.cs     # DPAPI-Verschlüsselung
 │   ├── ImapTestService.cs         # IMAP-Verbindungstest
-│   ├── MailSearchService.cs       # Fetch, Cache, Klassifizierungs-Pipeline
+│   ├── MailProcessor.cs           # Verarbeitung geholter E-Mails: Text, Klassifizierung, Fehlerzählung
+│   ├── IMailFolderSearch.cs       # Gemeinsame Schnittstelle der Ordnersuche
+│   ├── MailSearchService.cs       # IMAP-Abruf neuer E-Mails
+│   ├── OutlookFolders.cs          # Auswahl der zu durchsuchenden Outlook-Ordner
+│   ├── OutlookItemSelector.cs     # Neue Outlook-Elemente erkennen und nummerieren
+│   ├── OutlookProfiles.cs         # Outlook-Profile aus der Registry
+│   ├── OutlookSearchService.cs    # Suche in einem Outlook-Ordner
+│   ├── OutlookSession.cs          # COM-Zugriff auf Outlook (nur lesend)
 │   ├── PdfTextExtractor.cs        # PDF-Textextraktion (PdfPig)
 │   └── WindowPlacementService.cs  # Fensterposition speichern/laden
 ├── AccountDialog.xaml/.cs         # Dialog: Konto anlegen/bearbeiten
@@ -111,6 +155,6 @@ Alle lokalen Daten liegen unter `%LocalAppData%\InvoiceSearch\`:
 
 | Datei | Inhalt |
 |---|---|
-| `accounts.db` | SQLite-Datenbank (Konten, Dokumenten-Cache, Klassifikationsregeln) |
+| `accounts.db` | SQLite-Datenbank (Konten mit gewählten bzw. bei Outlook abgewählten Ordnern, Nummern der Outlook-Elemente, Suchstand je Konto und Ordner, Dokumenten-Cache mit allen Anhängen, Klassifikationsregeln); wächst mit den Anhängen im Postfach |
 | `window-placement.json` | Fensterposition und -größe |
 | `app-settings.json` | App-Einstellungen (Standard-Ablageort) |

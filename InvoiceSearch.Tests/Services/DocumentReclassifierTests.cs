@@ -1,0 +1,174 @@
+using System.Net.Http;
+using InvoiceSearch.Data;
+using InvoiceSearch.Models;
+using InvoiceSearch.Services;
+using Microsoft.Data.Sqlite;
+
+namespace InvoiceSearch.Tests.Services;
+
+public class DocumentReclassifierTests : IDisposable
+{
+    private sealed class FakeClassifier(Func<ClassificationInput, InvoiceAnalysis?> analyze) : IInvoiceClassifier
+    {
+        public List<ClassificationInput> Inputs { get; } = [];
+
+        public Task<InvoiceAnalysis?> AnalyzeDocumentAsync(
+            ClassificationInput input, IReadOnlyList<ClassificationRule>? customRules, CancellationToken cancellationToken)
+        {
+            Inputs.Add(input);
+            return Task.FromResult(analyze(input));
+        }
+    }
+
+    private readonly SqliteConnection _connection;
+    private readonly DocumentCacheRepository _cache;
+
+    public DocumentReclassifierTests()
+    {
+        _connection = new SqliteConnection("Data Source=:memory:");
+        _connection.Open();
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE EmailAccounts (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                DisplayName TEXT NOT NULL,
+                EmailAddress TEXT NOT NULL,
+                ImapServer TEXT NOT NULL,
+                ImapPort INTEGER NOT NULL DEFAULT 993,
+                UseSsl INTEGER NOT NULL DEFAULT 1,
+                Username TEXT NOT NULL,
+                EncryptedPassword BLOB NOT NULL
+            );
+            INSERT INTO EmailAccounts (Id, DisplayName, EmailAddress, ImapServer, Username, EncryptedPassword)
+            VALUES (1, 'Test', 'test@example.com', 'imap.example.com', 'user', X'01');
+            """;
+        cmd.ExecuteNonQuery();
+
+        _cache = new DocumentCacheRepository(_connection);
+    }
+
+    public void Dispose()
+    {
+        _cache.Dispose();
+        _connection.Dispose();
+    }
+
+    private InvoiceSearchResult Store(string text, bool classifiedManually = false, string folder = "INBOX")
+    {
+        var document = new CachedDocument
+        {
+            AccountId = 1,
+            Folder = folder,
+            Uid = 5,
+            AttachmentName = "rechnung.pdf",
+            DocumentText = text,
+            From = "Stadtwerke <info@example.com>",
+            Subject = "Ihre Rechnung",
+            ReceivedDate = new DateTime(2026, 1, 20),
+            IsInvoice = false,
+            ClassifiedManually = classifiedManually
+        };
+        _cache.SaveCachedDocument(document);
+        return document.ToSearchResult();
+    }
+
+    private InvoiceSearchResult Stored(string folder = "INBOX")
+        => _cache.GetAllCachedResults().Single(r => r.Folder == folder);
+
+    [Fact]
+    public async Task WhenClassifierAnswersThenFieldsAreStoredAndReturned()
+    {
+        var document = Store("Rechnung 4711");
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(true, 99.5m, "2026-01-15", "Stadtwerke") { MatchedRule = "Strom" });
+
+        var result = await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Equal(DocumentReclassifier.Outcome.Updated, result.Outcome);
+        Assert.True(result.Updated!.IsInvoice);
+        Assert.Equal(99.5m, result.Updated.InvoiceAmount);
+        var stored = Stored();
+        Assert.True(stored.IsInvoice);
+        Assert.Equal(99.5m, stored.InvoiceAmount);
+        Assert.Equal("2026-01-15", stored.InvoiceDate);
+        Assert.Equal("Stadtwerke", stored.InvoiceIssuer);
+        Assert.Equal("Strom", stored.MatchedRule);
+    }
+
+    [Fact]
+    public async Task WhenDocumentIsClassifiedAgainThenClassifierGetsStoredTextAndMetadata()
+    {
+        var document = Store("Rechnung 4711");
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(false, null, null, null));
+
+        await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        var input = Assert.Single(classifier.Inputs);
+        Assert.Equal("Rechnung 4711", input.DocumentText);
+        Assert.Equal("Stadtwerke <info@example.com>", input.From);
+        Assert.Equal("Ihre Rechnung", input.Subject);
+        Assert.Equal("rechnung.pdf", input.AttachmentName);
+    }
+
+    [Fact]
+    public async Task WhenDocumentIsClassifiedManuallyThenItIsSkippedWithoutClassifierCall()
+    {
+        var document = Store("Rechnung 4711", classifiedManually: true);
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(true, 1m, null, null));
+
+        var result = await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Equal(DocumentReclassifier.Outcome.SkippedManual, result.Outcome);
+        Assert.Empty(classifier.Inputs);
+        Assert.False(Stored().IsInvoice);
+    }
+
+    [Fact]
+    public async Task WhenCachedTextIsBlankThenOutcomeIsNoTextWithoutClassifierCall()
+    {
+        var document = Store("  ");
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(true, 1m, null, null));
+
+        var result = await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Equal(DocumentReclassifier.Outcome.NoText, result.Outcome);
+        Assert.Empty(classifier.Inputs);
+    }
+
+    [Fact]
+    public async Task WhenClassifierAnswerIsUnusableThenStoredClassificationIsKept()
+    {
+        var document = Store("Rechnung 4711");
+        var classifier = new FakeClassifier(_ => null);
+
+        var result = await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Equal(DocumentReclassifier.Outcome.Unchecked, result.Outcome);
+        Assert.Null(result.Updated);
+        Assert.False(Stored().IsInvoice);
+    }
+
+    [Fact]
+    public async Task WhenClassifierIsUnreachableThenClassifierUnavailableExceptionIsThrown()
+    {
+        var document = Store("Rechnung 4711");
+        var classifier = new FakeClassifier(_ => throw new HttpRequestException("Connection refused"));
+
+        await Assert.ThrowsAsync<ClassifierUnavailableException>(
+            () => new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default));
+    }
+
+    [Fact]
+    public async Task WhenDocumentLivesInOtherFolderThenItsTextAndRowAreUsed()
+    {
+        Store("Text im Posteingang");
+        var archived = Store("Text im Archiv", folder: "Archiv");
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(true, 7m, null, null));
+
+        await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(archived, [], default);
+
+        Assert.Equal("Text im Archiv", Assert.Single(classifier.Inputs).DocumentText);
+        Assert.True(Stored("Archiv").IsInvoice);
+        Assert.False(Stored("INBOX").IsInvoice);
+    }
+}

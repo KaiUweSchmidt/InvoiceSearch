@@ -7,6 +7,13 @@ namespace InvoiceSearch.Models;
 /// </summary>
 public sealed record InvoiceAnalysis(
     [property: JsonPropertyName("isInvoice")] bool IsInvoice,
-    [property: JsonPropertyName("amount")] decimal? Amount,
+    [property: JsonPropertyName("amount"), JsonConverter(typeof(LenientAmountConverter))] decimal? Amount,
     [property: JsonPropertyName("invoiceDate")] string? InvoiceDate,
-    [property: JsonPropertyName("issuer")] string? Issuer);
+    [property: JsonPropertyName("issuer")] string? Issuer)
+{
+    /// <summary>
+    /// Name of the classification rule that decided the result, or <c>null</c> if the model decided.
+    /// </summary>
+    [JsonIgnore]
+    public string? MatchedRule { get; init; }
+}

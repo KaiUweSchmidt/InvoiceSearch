@@ -2,15 +2,11 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="E-Mail-Konto"
-        Height="380" Width="480"
+        Height="600" Width="480"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize">
     <Grid Margin="16">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -22,28 +18,81 @@
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <Label Grid.Row="0" Content="Anzeigename:" VerticalAlignment="Center"/>
-        <TextBox Grid.Row="0" Grid.Column="1" x:Name="DisplayNameBox" Margin="0,4"/>
+        <Label Grid.Row="0" Content="Kontotyp:" VerticalAlignment="Center"/>
+        <ComboBox Grid.Row="0" Grid.Column="1" x:Name="AccountTypeBox" Margin="0,4"
+                  SelectionChanged="OnAccountTypeChanged">
+            <ComboBoxItem Content="IMAP" Tag="Imap" IsSelected="True"/>
+            <ComboBoxItem Content="Outlook-Profil (alle Konten)" Tag="Outlook"/>
+        </ComboBox>
 
-        <Label Grid.Row="1" Content="E-Mail-Adresse:" VerticalAlignment="Center"/>
-        <TextBox Grid.Row="1" Grid.Column="1" x:Name="EmailAddressBox" Margin="0,4"/>
+        <Label Grid.Row="1" Content="Anzeigename:" VerticalAlignment="Center"/>
+        <TextBox Grid.Row="1" Grid.Column="1" x:Name="DisplayNameBox" Margin="0,4"/>
 
-        <Label Grid.Row="2" Content="IMAP-Server:" VerticalAlignment="Center"/>
-        <TextBox Grid.Row="2" Grid.Column="1" x:Name="ImapServerBox" Margin="0,4"/>
+        <Grid Grid.Row="2" Grid.ColumnSpan="2" x:Name="ImapPanel">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="130"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
 
-        <Label Grid.Row="3" Content="IMAP-Port:" VerticalAlignment="Center"/>
-        <TextBox Grid.Row="3" Grid.Column="1" x:Name="ImapPortBox" Text="993" Margin="0,4" Width="80" HorizontalAlignment="Left"/>
+            <Label Grid.Row="0" Content="E-Mail-Adresse:" VerticalAlignment="Center"/>
+            <TextBox Grid.Row="0" Grid.Column="1" x:Name="EmailAddressBox" Margin="0,4"/>
 
-        <Label Grid.Row="4" Content="SSL verwenden:" VerticalAlignment="Center"/>
-        <CheckBox Grid.Row="4" Grid.Column="1" x:Name="UseSslBox" IsChecked="True" VerticalAlignment="Center" Margin="0,4"/>
+            <Label Grid.Row="1" Content="IMAP-Server:" VerticalAlignment="Center"/>
+            <TextBox Grid.Row="1" Grid.Column="1" x:Name="ImapServerBox" Margin="0,4"/>
 
-        <Label Grid.Row="5" Content="Benutzername:" VerticalAlignment="Center"/>
-        <TextBox Grid.Row="5" Grid.Column="1" x:Name="UsernameBox" Margin="0,4"/>
+            <Label Grid.Row="2" Content="IMAP-Port:" VerticalAlignment="Center"/>
+            <TextBox Grid.Row="2" Grid.Column="1" x:Name="ImapPortBox" Text="993" Margin="0,4" Width="80" HorizontalAlignment="Left"/>
 
-        <Label Grid.Row="6" Content="Passwort:" VerticalAlignment="Center"/>
-        <PasswordBox Grid.Row="6" Grid.Column="1" x:Name="PasswordBox" Margin="0,4"/>
+            <Label Grid.Row="3" Content="SSL verwenden:" VerticalAlignment="Center"/>
+            <CheckBox Grid.Row="3" Grid.Column="1" x:Name="UseSslBox" IsChecked="True" VerticalAlignment="Center" Margin="0,4"/>
 
-        <StackPanel Grid.Row="8" Grid.ColumnSpan="2"
+            <Label Grid.Row="4" Content="Benutzername:" VerticalAlignment="Center"/>
+            <TextBox Grid.Row="4" Grid.Column="1" x:Name="UsernameBox" Margin="0,4"/>
+
+            <Label Grid.Row="5" Content="Passwort:" VerticalAlignment="Center"/>
+            <PasswordBox Grid.Row="5" Grid.Column="1" x:Name="PasswordBox" Margin="0,4"/>
+        </Grid>
+
+        <Grid Grid.Row="2" Grid.ColumnSpan="2" x:Name="OutlookPanel" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="130"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <Label Grid.Row="0" Content="Outlook-Profil:" VerticalAlignment="Center"/>
+            <ComboBox Grid.Row="0" Grid.Column="1" x:Name="OutlookProfileBox" IsEditable="True" Margin="0,4"/>
+
+            <TextBlock Grid.Row="1" Grid.Column="1" TextWrapping="Wrap" Margin="0,4" Foreground="#595959"
+                       Text="Durchsucht alle Konten und Datendateien des Profils. Gelöschte Elemente, Junk-E-Mail, Entwürfe, Postausgang und Gesendete Elemente werden übersprungen. Benötigt das klassische Outlook."/>
+        </Grid>
+
+        <Label Grid.Row="3" Content="Ordner:" VerticalAlignment="Top" Margin="0,4,0,0"/>
+        <DockPanel Grid.Row="3" Grid.Column="1" Margin="0,4">
+            <Button DockPanel.Dock="Top" x:Name="LoadFoldersButton" Content="Ordner laden"
+                    Width="110" Height="26" HorizontalAlignment="Left" Margin="0,0,0,4"
+                    Click="OnLoadFoldersClick"/>
+            <ListBox x:Name="FolderList" MinHeight="120">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <CheckBox Content="{Binding Name}" IsChecked="{Binding IsSelected}"/>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+
+        <StackPanel Grid.Row="4" Grid.ColumnSpan="2"
                     Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
             <Button Content="Verbindung testen und Speichern"
                     Width="230" Height="30"

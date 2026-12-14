@@ -1,6 +1,0 @@
-<Solution>
-  <Folder Name="/Projektmappenelemente/">
-    <File Path="../README.md" />
-  </Folder>
-  <Project Path="InvoiceSearch.csproj" />
-</Solution>

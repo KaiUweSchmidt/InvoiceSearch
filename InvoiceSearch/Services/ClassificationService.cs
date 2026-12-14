@@ -9,7 +9,7 @@ namespace InvoiceSearch.Services;
 /// <summary>
 /// Communicates with a local Ollama instance to classify document text as invoices.
 /// </summary>
-public sealed class ClassificationService
+public sealed class ClassificationService : IInvoiceClassifier
 {
     private static readonly HttpClient s_httpClient = new()
     {
@@ -60,11 +60,19 @@ public sealed class ClassificationService
         - Use the total/gross amount including tax if available.
         """;
 
+    private readonly HttpClient _httpClient;
     private readonly string _endpoint;
     private readonly string _model;
 
     public ClassificationService(string endpoint = DefaultEndpoint, string model = DefaultModel)
+        : this(s_httpClient, endpoint, model)
     {
+    }
+
+    public ClassificationService(HttpClient httpClient, string endpoint = DefaultEndpoint, string model = DefaultModel)
+    {
+        ArgumentNullException.ThrowIfNull(httpClient);
+        _httpClient = httpClient;
         _endpoint = endpoint;
         _model = model;
     }
@@ -73,14 +81,50 @@ public sealed class ClassificationService
     /// Sends extracted document text to the LLM for invoice classification.
     /// Returns <c>null</c> if the response cannot be parsed.
     /// </summary>
-    public async Task<InvoiceAnalysis?> AnalyzeDocumentTextAsync(
+    public Task<InvoiceAnalysis?> AnalyzeDocumentTextAsync(
         string documentText,
         IReadOnlyList<ClassificationRule>? customRules = null,
         CancellationToken cancellationToken = default)
+        => AnalyzeDocumentAsync(new ClassificationInput(documentText), customRules, cancellationToken);
+
+    /// <summary>
+    /// Classifies a document. User rules are applied first: a matching Exclude rule rejects the
+    /// document without asking the LLM, a matching Include rule forces an invoice and the LLM only
+    /// extracts amount, date and issuer. Without a matching rule the LLM decides.
+    /// Returns <c>null</c> if the document text is empty or the response cannot be parsed.
+    /// HTTP errors and timeouts are thrown (<see cref="HttpRequestException"/>, <see cref="TaskCanceledException"/>).
+    /// </summary>
+    public async Task<InvoiceAnalysis?> AnalyzeDocumentAsync(
+        ClassificationInput input,
+        IReadOnlyList<ClassificationRule>? customRules = null,
+        CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(documentText))
+        ArgumentNullException.ThrowIfNull(input);
+        if (string.IsNullOrWhiteSpace(input.DocumentText))
             return null;
 
+        var matchedRule = ClassificationRuleMatcher.FindMatch(customRules, input);
+        if (matchedRule?.Action == ClassificationRuleMatcher.ExcludeAction)
+            return new InvoiceAnalysis(false, null, null, null) { MatchedRule = matchedRule.Name };
+
+        var analysis = await QueryModelAsync(input.DocumentText, customRules, forceInvoice: matchedRule is not null, cancellationToken);
+
+        if (matchedRule is null)
+            return analysis;
+
+        return (analysis ?? new InvoiceAnalysis(true, null, null, null)) with
+        {
+            IsInvoice = true,
+            MatchedRule = matchedRule.Name
+        };
+    }
+
+    private async Task<InvoiceAnalysis?> QueryModelAsync(
+        string documentText,
+        IReadOnlyList<ClassificationRule>? customRules,
+        bool forceInvoice,
+        CancellationToken cancellationToken)
+    {
         var promptBuilder = new StringBuilder(s_systemPrompt);
 
         if (customRules is { Count: > 0 })
@@ -91,6 +135,12 @@ public sealed class ClassificationService
             {
                 promptBuilder.AppendLine($"- {rule.Action}: documents matching \"{rule.Pattern}\" ({rule.Name})");
             }
+        }
+
+        if (forceInvoice)
+        {
+            promptBuilder.AppendLine();
+            promptBuilder.AppendLine("A user-defined rule has confirmed that this document is an invoice. Extract amount, invoiceDate and issuer.");
         }
 
         promptBuilder.AppendLine();
@@ -106,7 +156,7 @@ public sealed class ClassificationService
 
         var json = JsonSerializer.Serialize(request);
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        using var response = await s_httpClient.PostAsync(_endpoint, content, cancellationToken);
+        using var response = await _httpClient.PostAsync(_endpoint, content, cancellationToken);
         response.EnsureSuccessStatusCode();
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
@@ -115,7 +165,29 @@ public sealed class ClassificationService
         if (string.IsNullOrWhiteSpace(ollamaResponse?.Response))
             return null;
 
-        return JsonSerializer.Deserialize<InvoiceAnalysis>(ollamaResponse.Response);
+        try
+        {
+            return JsonSerializer.Deserialize<InvoiceAnalysis>(StripCodeFence(ollamaResponse.Response));
+        }
+        catch (JsonException)
+        {
+            // An unusable answer concerns this document only; the caller counts it as not checked.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Models sometimes wrap the JSON in a markdown code block despite the JSON format request.
+    /// </summary>
+    internal static string StripCodeFence(string answer)
+    {
+        var trimmed = answer.Trim();
+        if (!trimmed.StartsWith("```", StringComparison.Ordinal))
+            return trimmed;
+
+        var start = trimmed.IndexOf('\n') + 1;
+        var end = trimmed.LastIndexOf("```", StringComparison.Ordinal);
+        return start > 0 && end >= start ? trimmed[start..end].Trim() : trimmed;
     }
 
     private sealed record OllamaRequest
