@@ -4,6 +4,9 @@ Alle nennenswerten Änderungen für Anwender. Neueste Version oben.
 
 ## Unveröffentlicht
 
+### Behoben
+- **Fenster nach Monitorwechsel wieder sichtbar:** Lag das gespeicherte Fenster nach geänderter Monitoranordnung außerhalb aller Bildschirme, wurde es nirgends angezeigt. Jetzt erscheint es dann zentriert auf dem Hauptmonitor.
+
 ## 1.1.0 (2026-12-14)
 
 ### Neu
