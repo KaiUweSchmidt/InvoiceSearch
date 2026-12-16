@@ -1,11 +1,19 @@
 using InvoiceSearch.Data;
 using InvoiceSearch.Models;
 using MailKit;
+using MailKit.Security;
+using Microsoft.Data.Sqlite;
 
 namespace InvoiceSearch.Services;
 
 /// <summary>
+/// An account whose search failed, with the reason to show to the user.
+/// </summary>
+public sealed record AccountFailure(string AccountName, string Reason);
+
+/// <summary>
 /// Searches all accounts, stores the documents found and advances the search state per folder.
+/// An account that fails is skipped; only failures that affect every account abort the search.
 /// The counters stay readable after an aborted run.
 /// </summary>
 public sealed class SearchWorkflow(
@@ -15,6 +23,7 @@ public sealed class SearchWorkflow(
     Func<EmailAccount, IMailAccountSession> openAccount)
 {
     private readonly List<string> _missingFolders = [];
+    private readonly List<AccountFailure> _failedAccounts = [];
 
     /// <summary>A document was stored.</summary>
     public event Action<InvoiceSearchResult>? DocumentStored;
@@ -33,6 +42,9 @@ public sealed class SearchWorkflow(
 
     public IReadOnlyList<string> MissingFolders => _missingFolders;
 
+    /// <summary>Accounts that were not or only partly searched; the next search catches up.</summary>
+    public IReadOnlyList<AccountFailure> FailedAccounts => _failedAccounts;
+
     public async Task RunAsync(
         IReadOnlyList<EmailAccount> accountsToSearch,
         IReadOnlyList<ClassificationRule> rules,
@@ -47,11 +59,26 @@ public sealed class SearchWorkflow(
             if (account.Type == AccountType.Outlook)
                 progress?.Report($"Öffne Outlook-Profil \"{account.OutlookProfile}\"...");
 
-            using var session = openAccount(account);
-            foreach (var folder in session.Folders)
-                await SearchFolderAsync(account, folder, session.CreateFolderSearch(), rules, progress, cancellationToken);
+            try
+            {
+                using var session = openAccount(account);
+                foreach (var folder in session.Folders)
+                    await SearchFolderAsync(account, folder, session.CreateFolderSearch(), rules, progress, cancellationToken);
+            }
+            catch (Exception ex) when (IsAccountFailure(ex) && !cancellationToken.IsCancellationRequested)
+            {
+                _failedAccounts.Add(new AccountFailure(account.DisplayName, GetReason(ex)));
+                progress?.Report($"Konto \"{account.DisplayName}\" übersprungen: {GetReason(ex)}");
+            }
         }
     }
+
+    // Without the classifier or the own database no other account could be searched either.
+    private static bool IsAccountFailure(Exception ex) => ex is not (ClassifierUnavailableException or SqliteException);
+
+    private static string GetReason(Exception ex) => ex is AuthenticationException
+        ? $"Anmeldung abgelehnt, bitte Benutzername und Passwort prüfen ({ex.Message})"
+        : ex.Message;
 
     private async Task SearchFolderAsync(
         EmailAccount account,

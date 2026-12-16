@@ -12,6 +12,7 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 - Unterstützung für PDF-, TXT-, CSV-, HTML- und XML-Anhänge; Textanhänge werden mit dem Zeichensatz aus dem MIME-Teil gelesen; fehlt er, erkennt die App ihn (Byte-Order-Mark, sonst UTF-8, wenn gültig, sonst Windows-1252)
 - Mehrere gleichnamige Anhänge einer E-Mail werden einzeln gespeichert, ab dem zweiten mit Nummer (`Rechnung (2).pdf`)
 - Eine E-Mail gilt erst als verarbeitet, wenn alle ihre Anhänge geprüft sind. Ist Ollama nicht erreichbar oder antwortet nicht rechtzeitig, bricht die Suche mit einer Fehlermeldung ab; die noch nicht geprüften E-Mails werden bei der nächsten Suche erneut verarbeitet
+- Lässt sich ein Konto nicht durchsuchen (Anmeldung abgelehnt, Server oder Outlook nicht erreichbar), überspringt die Suche es, durchsucht die übrigen Konten und nennt am Ende Konto und Grund; die fehlenden E-Mails holt die nächste Suche nach
 - Einzelne defekte Anhänge (z. B. beschädigte PDF) oder unbrauchbare Antworten des Modells brechen die Suche nicht ab; die Statuszeile meldet am Ende, wie viele Anhänge nicht geprüft werden konnten
 - PDFs ohne Textebene (z. B. Scans) werden nicht klassifiziert, sondern gezählt und in der Statuszeile als „PDF(s) ohne Text übersprungen“ gemeldet; eine Texterkennung (OCR) gibt es nicht
 
@@ -121,8 +122,8 @@ Mehrere Schalter sind kombinierbar, die Reihenfolge ist immer Suche, Neuklassifi
 | Exitcode | Bedeutung |
 |---|---|
 | `0` | Erfolg |
-| `1` | Teilfehler: Anhänge nicht geprüft, Ordner nicht gefunden oder Export fehlgeschlagen |
-| `2` | Abbruch: Ollama oder Outlook nicht verfügbar, keine Konten, kein Ablageort, anderer Lauf aktiv oder sonstiger Fehler |
+| `1` | Teilfehler: Konto nicht durchsucht, Ordner nicht gefunden, Anhänge nicht geprüft oder Export fehlgeschlagen. Die übrigen Schritte sind gelaufen |
+| `2` | Abbruch: Ollama nicht verfügbar, keine Konten oder keines durchsuchbar, kein Ablageort, anderer Lauf aktiv oder sonstiger Fehler |
 | `3` | Ungültige Argumente |
 
 **Protokoll:** Alle Meldungen stehen zusätzlich in `%LocalAppData%\InvoiceSearch\logs\<Jahr>-<Monat>.log`. Es enthält Konto-, Ordner- und Anhangsnamen, aber keine Passwörter und keine Mail- oder Dokumentinhalte. Alte Protokolle löscht die App nicht.

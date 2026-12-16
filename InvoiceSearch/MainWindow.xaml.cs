@@ -161,6 +161,17 @@ public partial class MainWindow : Window
             {
                 StatusText.Text += $" Ordner nicht gefunden: {string.Join(", ", workflow.MissingFolders)}.";
             }
+
+            if (workflow.FailedAccounts.Count > 0)
+            {
+                StatusText.Text += $" {workflow.FailedAccounts.Count} Konto/Konten nicht vollständig durchsucht.";
+                MessageBox.Show(
+                    "Diese Konten konnten nicht vollständig durchsucht werden. Fehlende E-Mails werden bei der nächsten Suche nachgeholt.\n\n"
+                        + string.Join("\n\n", workflow.FailedAccounts.Select(f => $"{f.AccountName}:\n{f.Reason}")),
+                    "Suche unvollständig",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -171,12 +182,6 @@ public partial class MainWindow : Window
         {
             ShowClassifierUnavailable(ex, "Die Suche");
             StatusText.Text = "Suche abgebrochen – Klassifizierer nicht erreichbar. "
-                + "Nicht geprüfte E-Mails werden bei der nächsten Suche erneut verarbeitet.";
-        }
-        catch (OutlookUnavailableException ex)
-        {
-            MessageBox.Show(ex.Message, "Outlook nicht verfügbar", MessageBoxButton.OK, MessageBoxImage.Error);
-            StatusText.Text = "Suche abgebrochen – Outlook nicht verfügbar. "
                 + "Nicht geprüfte E-Mails werden bei der nächsten Suche erneut verarbeitet.";
         }
         catch (Exception ex)

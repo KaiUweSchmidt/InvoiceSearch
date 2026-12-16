@@ -50,10 +50,6 @@ public sealed class HeadlessRunner(
         {
             log.Write($"Abbruch: Der Klassifizierer (Ollama) ist nicht erreichbar oder antwortet nicht: {ex.InnerException?.Message}");
         }
-        catch (OutlookUnavailableException ex)
-        {
-            log.Write($"Abbruch: Outlook nicht verfügbar: {ex.Message}");
-        }
         catch (Exception ex)
         {
             log.Write($"Abbruch: {ex.GetType().Name}: {ex.Message}");
@@ -79,8 +75,16 @@ public sealed class HeadlessRunner(
             + $"{workflow.UncheckedAttachments} Anhang/Anhänge nicht geprüft, {workflow.PdfsWithoutText} PDF(s) ohne Text übersprungen.");
         foreach (var folder in workflow.MissingFolders)
             log.Write($"Ordner nicht gefunden: {folder}");
+        foreach (var failure in workflow.FailedAccounts)
+            log.Write($"Konto nicht durchsucht: {failure.AccountName}: {failure.Reason}");
 
-        _partialFailure |= workflow.UncheckedAttachments > 0 || workflow.MissingFolders.Count > 0;
+        if (workflow.FailedAccounts.Count == accountList.Count)
+        {
+            log.Write("Abbruch: Kein Konto konnte durchsucht werden.");
+            return false;
+        }
+
+        _partialFailure |= workflow.UncheckedAttachments > 0 || workflow.MissingFolders.Count > 0 || workflow.FailedAccounts.Count > 0;
         return true;
     }
 

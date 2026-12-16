@@ -1,6 +1,8 @@
 using InvoiceSearch.Models;
 using InvoiceSearch.Services;
 using MailKit;
+using MailKit.Security;
+using Microsoft.Data.Sqlite;
 
 namespace InvoiceSearch.Tests.Services;
 
@@ -82,6 +84,62 @@ public class SearchWorkflowTests : WorkflowFixture
         Assert.Equal(4u, Accounts.GetLastSearchedUid(account.Id, "INBOX"));
         Assert.Equal(1, workflow.InvoicesFound);
         Assert.True(session.IsDisposed);
+    }
+
+    [Fact]
+    public async Task WhenAccountFailsThenNextAccountIsSearchedAndStateIsKept()
+    {
+        var broken = AddAccount("Defekt");
+        var working = AddAccount("Gut");
+        Accounts.SetLastSearchedUid(broken.Id, "INBOX", 5);
+        var workflow = new SearchWorkflow(Accounts, Cache, Classifier, account => new FakeSession(["INBOX"], () =>
+            account.Id == broken.Id
+                ? new FakeSearch { Failure = new AuthenticationException("authentication failed") }
+                : new FakeSearch(Document(working.Id, 1)) { LastProcessedUid = 1 }));
+
+        await workflow.RunAsync([broken, working], []);
+
+        var failure = Assert.Single(workflow.FailedAccounts);
+        Assert.Equal("Defekt", failure.AccountName);
+        Assert.Contains("Passwort", failure.Reason);
+        Assert.Equal(5u, Accounts.GetLastSearchedUid(broken.Id, "INBOX"));
+        Assert.Equal(working.Id, Assert.Single(Cache.GetAllCachedResults()).AccountId);
+    }
+
+    [Fact]
+    public async Task WhenAccountCannotBeOpenedThenItIsSkipped()
+    {
+        var account = AddAccount();
+        var workflow = new SearchWorkflow(Accounts, Cache, Classifier, _ => throw new OutlookUnavailableException("Outlook fehlt"));
+
+        await workflow.RunAsync([account], []);
+
+        Assert.Equal([new AccountFailure("Test", "Outlook fehlt")], workflow.FailedAccounts);
+    }
+
+    [Fact]
+    public async Task WhenUserCancelsThenAccountIsNotReportedAsFailed()
+    {
+        var account = AddAccount();
+        using var cancellation = new CancellationTokenSource();
+        var workflow = new SearchWorkflow(Accounts, Cache, Classifier, _ =>
+        {
+            cancellation.Cancel();
+            throw new OperationCanceledException(cancellation.Token);
+        });
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => workflow.RunAsync([account], [], null, cancellation.Token));
+
+        Assert.Empty(workflow.FailedAccounts);
+    }
+
+    [Fact]
+    public async Task WhenOwnDatabaseFailsThenSearchIsAborted()
+    {
+        var account = AddAccount();
+        var workflow = Workflow(new FakeSearch { Failure = new SqliteException("disk full", 13) });
+
+        await Assert.ThrowsAsync<SqliteException>(() => workflow.RunAsync([account], []));
     }
 
     [Fact]
