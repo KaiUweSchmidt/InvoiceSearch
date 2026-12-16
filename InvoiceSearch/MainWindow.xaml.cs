@@ -7,7 +7,6 @@ using System.Windows.Data;
 using InvoiceSearch.Data;
 using InvoiceSearch.Models;
 using InvoiceSearch.Services;
-using MailKit;
 
 namespace InvoiceSearch;
 
@@ -133,109 +132,40 @@ public partial class MainWindow : Window
             return;
         }
 
+        using var runLock = AcquireRunLock();
+        if (runLock is null)
+            return;
+
         _cts = new CancellationTokenSource();
         SetSearchingState(true);
 
-        var progress = new Progress<string>(message => StatusText.Text = message);
-        var classifier = new ClassificationService();
         using var cacheRepo = new DocumentCacheRepository();
         using var ruleRepo = new ClassificationRuleRepository();
-        var rules = ruleRepo.GetAll();
-        var uncheckedCount = 0;
-        var pdfsWithoutText = 0;
-        var missingFolders = new List<string>();
+        SyncResultsWithCache(cacheRepo);
+
+        var workflow = new SearchWorkflow(
+            accountRepo, cacheRepo, new ClassificationService(),
+            account => MailAccountSession.Open(account, accountRepo, cacheRepo));
+        workflow.DocumentStored += AddOrReplaceResult;
+        workflow.FolderInvalidated += RemoveResults;
+        workflow.DocumentsRelocated += ApplyRelocations;
 
         try
         {
-            foreach (var account in accounts)
-            {
-                if (account.Type == AccountType.Outlook)
-                    StatusText.Text = $"Öffne Outlook-Profil \"{account.OutlookProfile}\"...";
-
-                using var outlook = account.Type == AccountType.Outlook ? OutlookSession.Open(account.OutlookProfile) : null;
-                var folders = outlook is null
-                    ? account.Folders
-                    : OutlookFolders.SelectForSearch(outlook.GetMailFolders().Select(f => f.Path), account.ExcludedFolders);
-
-                foreach (var folder in folders)
-                {
-                    var lastUid = accountRepo.GetLastSearchedUid(account.Id, folder);
-                    var uidValidity = accountRepo.GetUidValidity(account.Id, folder);
-                    IMailFolderSearch searchService = outlook is null
-                        ? new MailSearchService()
-                        : new OutlookSearchService(outlook, accountRepo, cacheRepo);
-                    var cacheInvalidated = false;
-
-                    // Must run before the first document of this search is saved, otherwise it would delete it.
-                    void InvalidateCacheIfUidValidityChanged()
-                    {
-                        if (!searchService.UidValidityChanged || cacheInvalidated)
-                            return;
-
-                        cacheRepo.InvalidateCache(account.Id, folder);
-                        for (var i = _results.Count - 1; i >= 0; i--)
-                        {
-                            if (_results[i].AccountId == account.Id && _results[i].Folder == folder)
-                                _results.RemoveAt(i);
-                        }
-
-                        cacheInvalidated = true;
-                    }
-
-                    try
-                    {
-                        await foreach (var doc in searchService.SearchAccountAsync(
-                            account, folder, classifier, rules, lastUid, uidValidity, progress, _cts.Token))
-                        {
-                            InvalidateCacheIfUidValidityChanged();
-                            cacheRepo.SaveCachedDocument(doc);
-                            AddOrReplaceResult(doc.ToSearchResult());
-                        }
-                    }
-                    catch (FolderNotFoundException)
-                    {
-                        missingFolders.Add($"{account.DisplayName}: {folder}");
-                    }
-                    finally
-                    {
-                        uncheckedCount += searchService.UncheckedAttachments;
-                        pdfsWithoutText += searchService.PdfsWithoutText;
-                        InvalidateCacheIfUidValidityChanged();
-
-                        if (searchService is OutlookSearchService outlookSearch)
-                            ApplyRelocations(account.Id, outlookSearch.Relocations);
-
-                        // Only emails whose attachments were all processed count; with a new UidValidity
-                        // the old UID is meaningless, so start from scratch if nothing was completed.
-                        if (searchService.LastProcessedUid.HasValue)
-                        {
-                            accountRepo.SetLastSearchedUid(account.Id, folder, searchService.LastProcessedUid.Value);
-                        }
-                        else if (searchService.UidValidityChanged)
-                        {
-                            accountRepo.SetLastSearchedUid(account.Id, folder, 0);
-                        }
-
-                        if (searchService.UidValidity.HasValue)
-                        {
-                            accountRepo.SetUidValidity(account.Id, folder, searchService.UidValidity.Value);
-                        }
-                    }
-                }
-            }
+            await workflow.RunAsync(accounts, ruleRepo.GetAll(), StatusProgress(), _cts.Token);
 
             StatusText.Text = $"Suche abgeschlossen – {InvoiceCount} Rechnung(en) gefunden."
-                + SkippedSummary(uncheckedCount, pdfsWithoutText);
+                + SkippedSummary(workflow.UncheckedAttachments, workflow.PdfsWithoutText);
 
-            if (missingFolders.Count > 0)
+            if (workflow.MissingFolders.Count > 0)
             {
-                StatusText.Text += $" Ordner nicht gefunden: {string.Join(", ", missingFolders)}.";
+                StatusText.Text += $" Ordner nicht gefunden: {string.Join(", ", workflow.MissingFolders)}.";
             }
         }
         catch (OperationCanceledException)
         {
             StatusText.Text = $"Suche abgebrochen – {InvoiceCount} Rechnung(en) bisher gefunden."
-                + SkippedSummary(uncheckedCount, pdfsWithoutText);
+                + SkippedSummary(workflow.UncheckedAttachments, workflow.PdfsWithoutText);
         }
         catch (ClassifierUnavailableException ex)
         {
@@ -271,43 +201,25 @@ public partial class MainWindow : Window
         if (_results.Count == 0)
             return;
 
+        using var runLock = AcquireRunLock();
+        if (runLock is null)
+            return;
+
         _cts = new CancellationTokenSource();
         SetSearchingState(true);
 
         using var cacheRepo = new DocumentCacheRepository();
         using var ruleRepo = new ClassificationRuleRepository();
-        var reclassifier = new DocumentReclassifier(new ClassificationService(), cacheRepo);
-        var rules = ruleRepo.GetAll();
-        var toReclassify = _results.Where(r => !r.ClassifiedManually).ToList();
-        var uncheckedCount = 0;
-        var withoutText = 0;
+        SyncResultsWithCache(cacheRepo);
+
+        var workflow = new ReclassificationWorkflow(cacheRepo, new ClassificationService());
+        workflow.DocumentUpdated += AddOrReplaceResult;
 
         try
         {
-            var total = toReclassify.Count;
-
-            for (var i = 0; i < total; i++)
-            {
-                var result = toReclassify[i];
-                _cts.Token.ThrowIfCancellationRequested();
-                StatusText.Text = $"Klassifiziere \"{result.AttachmentName}\" neu ({i + 1}/{total})...";
-
-                var outcome = await reclassifier.ReclassifyAsync(result, rules, _cts.Token);
-                switch (outcome.Outcome)
-                {
-                    case DocumentReclassifier.Outcome.NoText:
-                        withoutText++;
-                        break;
-                    case DocumentReclassifier.Outcome.Unchecked:
-                        uncheckedCount++;
-                        break;
-                    case DocumentReclassifier.Outcome.Updated:
-                        AddOrReplaceResult(outcome.Updated!);
-                        break;
-                }
-            }
+            await workflow.RunAsync(ruleRepo.GetAll(), StatusProgress(), _cts.Token);
             StatusText.Text = $"Neuklassifizierung abgeschlossen – {InvoiceCount} Rechnung(en)."
-                + SkippedSummary(uncheckedCount, withoutText);
+                + SkippedSummary(workflow.UncheckedDocuments, workflow.WithoutText);
         }
         catch (OperationCanceledException)
         {
@@ -348,46 +260,22 @@ public partial class MainWindow : Window
             return;
         }
 
+        using var runLock = AcquireRunLock();
+        if (runLock is null)
+            return;
+
         using var cacheRepo = new DocumentCacheRepository();
-        var exportTime = DateTime.Now;
-        var exported = 0;
-        var failed = new List<string>();
+        SyncResultsWithCache(cacheRepo);
 
-        var toExport = _results
-            .Where(r => r.IsInvoice && !r.IsExcluded && !r.ExportedDate.HasValue)
-            .ToList();
+        var workflow = new ExportWorkflow(cacheRepo);
+        workflow.DocumentExported += AddOrReplaceResult;
+        workflow.Run(settings.ExportPath);
 
-        foreach (var result in toExport)
-        {
-            var data = cacheRepo.GetAttachmentData(result.AccountId, result.Folder, result.Uid, result.AttachmentName);
-            if (data is null || data.Length == 0)
-                continue;
-
-            try
-            {
-                AttachmentFileService.Export(settings.ExportPath, result.InvoiceDate, result.AttachmentName, data);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-            {
-                failed.Add($"{AttachmentFileService.SanitizeFileName(result.AttachmentName)}: {ex.Message}");
-                continue;
-            }
-
-            cacheRepo.SetExportedDate(result.AccountId, result.Folder, result.Uid, result.AttachmentName, exportTime);
-
-            var index = _results.IndexOf(result);
-            if (index >= 0)
-            {
-                _results[index] = result with { ExportedDate = exportTime };
-            }
-
-            exported++;
-        }
-
+        var failed = workflow.Failures;
         _view.Refresh();
         StatusText.Text = failed.Count == 0
-            ? $"{exported} Rechnung(en) exportiert nach \"{settings.ExportPath}\"."
-            : $"{exported} Rechnung(en) exportiert, {failed.Count} fehlgeschlagen.";
+            ? $"{workflow.Exported} Rechnung(en) exportiert nach \"{settings.ExportPath}\"."
+            : $"{workflow.Exported} Rechnung(en) exportiert, {failed.Count} fehlgeschlagen.";
 
         if (failed.Count > 0)
         {
@@ -397,10 +285,51 @@ public partial class MainWindow : Window
                 details += $"\n… und {failed.Count - maxListed} weitere";
 
             MessageBox.Show(
-                $"{exported} Rechnung(en) exportiert, {failed.Count} fehlgeschlagen (nicht als exportiert markiert):\n\n{details}",
+                $"{workflow.Exported} Rechnung(en) exportiert, {failed.Count} fehlgeschlagen (nicht als exportiert markiert):\n\n{details}",
                 "Export unvollständig",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
+        }
+    }
+
+    private SynchronousProgress StatusProgress() => new(message => StatusText.Text = message);
+
+    private static RunLock? AcquireRunLock()
+    {
+        var runLock = RunLock.TryAcquire(RunLock.DefaultPath);
+        if (runLock is null)
+        {
+            MessageBox.Show(
+                $"{RunLock.BusyMessage}\nBitte warten, bis dieser Lauf beendet ist.",
+                "Anderer Lauf aktiv",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+
+        return runLock;
+    }
+
+    /// <summary>
+    /// Takes over what a command line run changed while the window was open. The list is only rebuilt if
+    /// something differs, because that clears the selection.
+    /// </summary>
+    private void SyncResultsWithCache(DocumentCacheRepository cacheRepo)
+    {
+        var cached = cacheRepo.GetAllCachedResults();
+        if (_results.Select(r => r with { DocumentText = string.Empty }).ToHashSet().SetEquals(cached))
+            return;
+
+        _results.Clear();
+        foreach (var result in cached)
+            _results.Add(result);
+    }
+
+    private void RemoveResults(int accountId, string folder)
+    {
+        for (var i = _results.Count - 1; i >= 0; i--)
+        {
+            if (_results[i].AccountId == accountId && _results[i].Folder == folder)
+                _results.RemoveAt(i);
         }
     }
 

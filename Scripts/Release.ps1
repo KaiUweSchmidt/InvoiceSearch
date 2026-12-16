@@ -167,8 +167,12 @@ try {
     git worktree add --detach $buildTree $tag
     Assert-ExitCode 'Build-Worktree konnte nicht angelegt werden.'
     try {
-        dotnet publish (Join-Path $buildTree $csprojRelPath) -c Release -o $publishDir --self-contained false
+        # Die Konsolen-EXE verweist auf die App, ihr Publish enthält deshalb beide Programme
+        dotnet publish (Join-Path $buildTree 'InvoiceSearch.Cli' 'InvoiceSearch.Cli.csproj') -c Release -o $publishDir --self-contained false
         Assert-ExitCode 'dotnet publish fehlgeschlagen.'
+        foreach ($exe in 'InvoiceSearch.exe', 'InvoiceSearch.Cli.exe') {
+            if (-not (Test-Path (Join-Path $publishDir $exe))) { throw "$exe fehlt im Release-Build." }
+        }
     }
     finally {
         git worktree remove --force $buildTree

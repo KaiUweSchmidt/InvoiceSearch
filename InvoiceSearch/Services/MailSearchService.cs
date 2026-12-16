@@ -40,6 +40,8 @@ public sealed class MailSearchService : IMailFolderSearch
     /// </summary>
     public bool UidValidityChanged { get; private set; }
 
+    public IReadOnlyList<OutlookRelocation> Relocations => [];
+
     /// <summary>
     /// Searches one folder of the given account and returns every supported attachment, invoice or not.
     /// Supports incremental search via <paramref name="startAfterUid"/>, which fetches only newer emails,
