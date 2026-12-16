@@ -51,9 +51,12 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
         if (analysis is null)
             return new Result(Outcome.Unchecked);
 
-        cache.UpdateClassification(
+        if (!cache.UpdateClassification(
             document.AccountId, document.Folder, document.Uid, document.AttachmentName,
-            analysis.IsInvoice, analysis.Amount, analysis.InvoiceDate, analysis.Issuer, analysis.MatchedRule);
+            analysis.IsInvoice, analysis.Amount, analysis.InvoiceDate, analysis.Issuer, analysis.MatchedRule))
+        {
+            return new Result(Outcome.SkippedManual);
+        }
 
         return new Result(Outcome.Updated, document with
         {

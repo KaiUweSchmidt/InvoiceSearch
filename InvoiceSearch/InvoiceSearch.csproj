@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <StartupObject>InvoiceSearch.Program</StartupObject>
     <NoWarn>CA1416</NoWarn>
     <Version>1.1.0</Version>
     <AssemblyVersion>1.1.0</AssemblyVersion>

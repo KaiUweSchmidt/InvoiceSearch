@@ -23,6 +23,12 @@ public interface IMailFolderSearch
 
     bool UidValidityChanged { get; }
 
+    /// <summary>
+    /// Emails of the last search that were already processed in another folder; a result list must follow.
+    /// Always empty for IMAP.
+    /// </summary>
+    IReadOnlyList<OutlookRelocation> Relocations { get; }
+
     IAsyncEnumerable<CachedDocument> SearchAccountAsync(
         EmailAccount account,
         string folderName,

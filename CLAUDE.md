@@ -21,6 +21,7 @@ WPF-Desktop-App, die IMAP-Postfächer nach Rechnungsanhängen durchsucht und sie
 ## Architekturregeln
 
 - Datenzugriff nur über die Repositories in `InvoiceSearch/Data/`. Sie haben einen Konstruktor mit offener `SqliteConnection` für Tests (In-Memory-SQLite).
+- Suche, Neuklassifizierung und Export laufen in den UI-freien `*Workflow`-Klassen; Fenster und Kommandozeile nutzen denselben Code und halten dabei `RunLock`.
 - Schemaänderungen müssen bestehende `accounts.db` migrieren; Nutzerdaten gehen nicht verloren.
 - Passwörter nur DPAPI-verschlüsselt (`CredentialProtector`), nie im Klartext speichern oder loggen.
 - Anhänge und Mailinhalte kommen von beliebigen Absendern: Dateinamen und Text sind nicht vertrauenswürdig.
@@ -41,6 +42,7 @@ Testnamen nach dem Muster `WhenConditionThenExpectedResult` (xUnit).
 
 ```
 InvoiceSearch/          App (Data/, Models/, Services/, Fenster und Dialoge im Root)
+InvoiceSearch.Cli/      Konsolen-EXE für Läufe ohne Oberfläche (nur Einstieg, Logik in InvoiceSearch/CommandLine/)
 InvoiceSearch.Tests/    xUnit-Tests, gleiche Ordnerstruktur
 Scripts/Release.ps1     Release-Skript (zwei Schritte, siehe .claude/release.md)
 Scripts/Check-Encoding.ps1  Prüfung UTF-8 ohne BOM (läuft in der CI)
