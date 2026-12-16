@@ -88,7 +88,7 @@ try {
 
     if (-not $Finish) {
         git ls-remote --exit-code --heads origin main | Out-Null
-        Assert-ExitCode 'Der Branch main existiert nicht auf origin. Bitte zuerst main wiederherstellen (z.B. von develop oder dem letzten Release-Tag), bevor ein Release erstellt wird.'
+        Assert-ExitCode 'Der Branch main existiert nicht auf origin. Bitte zuerst main wiederherstellen (Stand des letzten Release-Tags), bevor ein Release erstellt wird.'
 
         # --- Schritt 1: Release-Branch und PR nach main ---
         $currentBranch = git rev-parse --abbrev-ref HEAD
