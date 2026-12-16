@@ -7,7 +7,7 @@ public enum ExitCode
 {
     Success = 0,
 
-    /// <summary>The run finished, but attachments were not checked, folders not found or exports failed.</summary>
+    /// <summary>The run finished, but accounts or folders were not searched, attachments not checked or exports failed.</summary>
     PartialFailure = 1,
 
     Aborted = 2,

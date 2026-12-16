@@ -24,8 +24,8 @@ public sealed record CommandLineOptions
 
         Exitcodes:
           0  Erfolg
-          1  Teilfehler (Anhänge nicht geprüft, Ordner nicht gefunden, Export fehlgeschlagen)
-          2  Abbruch (z. B. Ollama oder Outlook nicht verfügbar, keine Konten, kein Ablageort, anderer Lauf aktiv)
+          1  Teilfehler (Konto oder Ordner nicht durchsucht, Anhänge nicht geprüft, Export fehlgeschlagen)
+          2  Abbruch (z. B. Ollama nicht verfügbar, kein Konto durchsuchbar, kein Ablageort, anderer Lauf aktiv)
           3  Ungültige Argumente
         """;
 

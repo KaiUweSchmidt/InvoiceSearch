@@ -13,6 +13,7 @@ public class HeadlessRunnerTests : WorkflowFixture
 
     private readonly StringWriter _console = new();
     private FakeSearch _search = new();
+    private Func<EmailAccount, FakeSearch>? _searchFor;
     private Func<InvoiceAnalysis?> _analyze = () => new InvoiceAnalysis(true, 1m, "2026-01-15", "Stadtwerke");
 
     private string ExportDirectory => Path.Combine(TempDirectory, "export");
@@ -20,7 +21,7 @@ public class HeadlessRunnerTests : WorkflowFixture
     private Task<ExitCode> RunAsync(CommandLineOptions options, string? savedExportPath = null, CancellationToken cancellationToken = default) =>
         new HeadlessRunner(
             Accounts, Cache, Rules, new FakeClassifier(() => _analyze()),
-            _ => new FakeSession(["INBOX"], () => _search),
+            account => new FakeSession(["INBOX"], () => _searchFor?.Invoke(account) ?? _search),
             savedExportPath, new RunLog(Path.Combine(TempDirectory, "logs"), _console)).RunAsync(options, cancellationToken);
 
     private int ExportedFiles => Directory.Exists(ExportDirectory)
@@ -126,6 +127,36 @@ public class HeadlessRunnerTests : WorkflowFixture
         Assert.Equal(ExitCode.Aborted, await RunAsync(SearchAndExport, ExportDirectory));
         Assert.Equal(0, ExportedFiles);
         Assert.Contains("Abbruch", _console.ToString());
+    }
+
+    [Fact]
+    public async Task WhenOneOfTwoAccountsFailsThenOthersAreExportedWithPartialFailure()
+    {
+        var broken = AddAccount("Defekt");
+        var working = AddAccount("Gut");
+        _searchFor = account => account.Id == broken.Id
+            ? new FakeSearch { Failure = new OutlookUnavailableException("Outlook fehlt") }
+            : new FakeSearch(Document(working.Id, 1));
+
+        Assert.Equal(ExitCode.PartialFailure, await RunAsync(SearchAndExport, ExportDirectory));
+        Assert.Equal(1, ExportedFiles);
+        Assert.Contains("Konto nicht durchsucht: Defekt: Outlook fehlt", _console.ToString());
+    }
+
+    [Fact]
+    public async Task WhenClassifierFailsThenRemainingAccountsAreNotSearched()
+    {
+        AddAccount("A");
+        AddAccount("B");
+        var searched = 0;
+        _searchFor = _ =>
+        {
+            searched++;
+            return new FakeSearch { Failure = new ClassifierUnavailableException(new HttpRequestException("Connection refused")) };
+        };
+
+        Assert.Equal(ExitCode.Aborted, await RunAsync(SearchAndExport, ExportDirectory));
+        Assert.Equal(1, searched);
     }
 
     [Fact]
