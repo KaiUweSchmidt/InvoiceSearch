@@ -12,6 +12,7 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 - Unterstützung für PDF-, TXT-, CSV-, HTML- und XML-Anhänge; Textanhänge werden mit dem Zeichensatz aus dem MIME-Teil gelesen; fehlt er, erkennt die App ihn (Byte-Order-Mark, sonst UTF-8, wenn gültig, sonst Windows-1252)
 - Mehrere gleichnamige Anhänge einer E-Mail werden einzeln gespeichert, ab dem zweiten mit Nummer (`Rechnung (2).pdf`)
 - Eine E-Mail gilt erst als verarbeitet, wenn alle ihre Anhänge geprüft sind. Ist Ollama nicht erreichbar oder antwortet nicht rechtzeitig, bricht die Suche mit einer Fehlermeldung ab; die noch nicht geprüften E-Mails werden bei der nächsten Suche erneut verarbeitet
+- Lässt sich ein Konto nicht durchsuchen (Anmeldung abgelehnt, Server oder Outlook nicht erreichbar), überspringt die Suche es, durchsucht die übrigen Konten und nennt am Ende Konto und Grund; die fehlenden E-Mails holt die nächste Suche nach
 - Einzelne defekte Anhänge (z. B. beschädigte PDF) oder unbrauchbare Antworten des Modells brechen die Suche nicht ab; die Statuszeile meldet am Ende, wie viele Anhänge nicht geprüft werden konnten
 - PDFs ohne Textebene (z. B. Scans) werden nicht klassifiziert, sondern gezählt und in der Statuszeile als „PDF(s) ohne Text übersprungen“ gemeldet; eine Texterkennung (OCR) gibt es nicht
 
@@ -56,6 +57,10 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - Dateinamen von Anhängen werden vor dem Speichern bereinigt (keine Pfadanteile, keine ungültigen Zeichen oder reservierten Windows-Namen); bei Namensgleichheit wird ` (1)`, ` (2)` … angehängt
 - Export-Zeitstempel wird pro Dokument gespeichert und in der Übersicht angezeigt
 
+### Betrieb ohne Oberfläche
+- Suche, Neuklassifizierung und Export laufen auf Wunsch ohne Fenster und Dialoge, z. B. über die Windows-Aufgabenplanung (siehe [Kommandozeile](#kommandozeile))
+- Es arbeitet immer nur ein Lauf gleichzeitig, egal ob im Fenster oder per Kommandozeile; ein zweiter bricht mit einer Meldung ab
+
 ### Verwaltung & Anzeige
 - DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Regel, Exportiert
 - Die Übersicht zeigt standardmäßig nur Rechnungen. Mit *Auch Nicht-Rechnungen zeigen* erscheinen alle gecachten Dokumente, dazu die Spalte *Rechnung*
@@ -95,6 +100,46 @@ dotnet run
 4. **Ablageort festlegen:** *Datei → Ablageort festlegen…* – Zielverzeichnis für den Export wählen.
 5. **Exportieren:** *📁 Exportieren* – Alle nicht ausgeschlossenen, noch nicht exportierten Rechnungen werden in den Ablageort exportiert.
 
+## Kommandozeile
+
+Konten, Regeln und Ablageort richtest du einmal in der Oberfläche ein, danach geht es ohne sie:
+
+```powershell
+.\InvoiceSearch.Cli.exe --search --export
+.\InvoiceSearch.Cli.exe --export --export-path "D:\Rechnungen"
+```
+
+| Schalter | Wirkung |
+|---|---|
+| `--search` | Alle Konten durchsuchen und Anhänge klassifizieren |
+| `--reclassify` | Gecachte Dokumente neu klassifizieren |
+| `--export` | Offene Rechnungen exportieren |
+| `--export-path <Ordner>` | Ablageort nur für diesen Lauf, sonst gilt der gespeicherte. Ein Pfad in Anführungszeichen darf nicht mit `\` enden |
+| `--help` | Hilfe anzeigen |
+
+Mehrere Schalter sind kombinierbar, die Reihenfolge ist immer Suche, Neuklassifizierung, Export. Bricht ein Schritt ab, laufen die folgenden nicht mehr. Strg+C beendet den Lauf; noch nicht verarbeitete E-Mails kommen bei der nächsten Suche dran.
+
+| Exitcode | Bedeutung |
+|---|---|
+| `0` | Erfolg |
+| `1` | Teilfehler: Konto nicht durchsucht, Ordner nicht gefunden, Anhänge nicht geprüft oder Export fehlgeschlagen. Die übrigen Schritte sind gelaufen |
+| `2` | Abbruch: Ollama nicht verfügbar, keine Konten oder keines durchsuchbar, kein Ablageort, anderer Lauf aktiv oder sonstiger Fehler |
+| `3` | Ungültige Argumente |
+
+**Protokoll:** Alle Meldungen stehen zusätzlich in `%LocalAppData%\InvoiceSearch\logs\<Jahr>-<Monat>.log`. Es enthält Konto-, Ordner- und Anhangsnamen, aber keine Passwörter und keine Mail- oder Dokumentinhalte. Alte Protokolle löscht die App nicht.
+
+**Zwei Programme:** `InvoiceSearch.Cli.exe` ist für die Shell gedacht, sie wartet auf das Ende und bekommt Ausgabe und Exitcode. `InvoiceSearch.exe` versteht dieselben Schalter und öffnet dann weder App- noch Konsolenfenster; eine Shell wartet darauf aber nicht. Ohne Schalter startet `InvoiceSearch.exe` wie gewohnt mit Fenster.
+
+### Aufgabenplanung einrichten
+
+1. *Aufgabenplanung → Aufgabe erstellen*, einen Zeitplan unter *Trigger* anlegen.
+2. Unter *Aktionen* → *Programm starten* den vollen Pfad zu `InvoiceSearch.exe` eintragen, als Argumente `--search --export`.
+3. Die Aufgabe muss unter **demselben Windows-Konto** laufen, mit dem die Konten angelegt wurden: Die Passwörter sind an dieses Konto gebunden (DPAPI).
+4. Für Outlook-Profile *Nur ausführen, wenn der Benutzer angemeldet ist* wählen. Outlook braucht eine angemeldete Sitzung; „Unabhängig von der Benutzeranmeldung ausführen“ wird dafür nicht unterstützt.
+5. Ollama muss zum Zeitpunkt des Laufs erreichbar sein.
+
+Der Exitcode steht danach in der Spalte *Ergebnis der letzten Ausführung*.
+
 ## Technologie-Stack
 
 | Komponente | Technologie |
@@ -132,6 +177,11 @@ InvoiceSearch/
 │   ├── CredentialProtector.cs     # DPAPI-Verschlüsselung
 │   ├── ImapTestService.cs         # IMAP-Verbindungstest
 │   ├── MailProcessor.cs           # Verarbeitung geholter E-Mails: Text, Klassifizierung, Fehlerzählung
+│   ├── ExportWorkflow.cs          # Ablauf: offene Rechnungen exportieren
+│   ├── ReclassificationWorkflow.cs  # Ablauf: Cache neu klassifizieren
+│   ├── SearchWorkflow.cs          # Ablauf: alle Konten und Ordner durchsuchen
+│   ├── RunLock.cs                 # Nur ein Lauf gleichzeitig
+│   ├── MailAccountSession.cs      # Konto für die Suche öffnen (IMAP oder Outlook)
 │   ├── IMailFolderSearch.cs       # Gemeinsame Schnittstelle der Ordnersuche
 │   ├── MailSearchService.cs       # IMAP-Abruf neuer E-Mails
 │   ├── OutlookFolders.cs          # Auswahl der zu durchsuchenden Outlook-Ordner
@@ -146,7 +196,16 @@ InvoiceSearch/
 ├── ClassificationRuleDialog.xaml/.cs  # Dialog: Regel anlegen/bearbeiten
 ├── ClassificationRulesWindow.xaml/.cs # Fenster: Regelverwaltung
 ├── MainWindow.xaml/.cs            # Hauptfenster mit DataGrid & Toolbar
+├── CommandLine/                   # Lauf ohne Oberfläche
+│   ├── CommandLineOptions.cs      # Schalter auswerten, Hilfetext
+│   ├── ExitCode.cs                # Exitcodes
+│   ├── HeadlessHost.cs            # Einstieg: Sperre, Datenbank, Nachrichtenschleife für Outlook
+│   ├── HeadlessRunner.cs          # Suche, Neuklassifizierung, Export in fester Reihenfolge
+│   └── RunLog.cs                  # Ausgabe und Logdatei
+├── Program.cs                     # Start mit Fenster oder, mit Schaltern, ohne
 └── InvoiceSearch.csproj           # Projektdatei
+
+InvoiceSearch.Cli/                 # Konsolenprogramm für die Shell, ruft HeadlessHost auf
 ```
 
 ## Datenspeicherung
@@ -158,3 +217,5 @@ Alle lokalen Daten liegen unter `%LocalAppData%\InvoiceSearch\`:
 | `accounts.db` | SQLite-Datenbank (Konten mit gewählten bzw. bei Outlook abgewählten Ordnern, Nummern der Outlook-Elemente, Suchstand je Konto und Ordner, Dokumenten-Cache mit allen Anhängen, Klassifikationsregeln); wächst mit den Anhängen im Postfach |
 | `window-placement.json` | Fensterposition und -größe |
 | `app-settings.json` | App-Einstellungen (Standard-Ablageort) |
+| `logs\` | Protokolle der Läufe ohne Oberfläche, eine Datei je Monat |
+| `run.lock` | Sperre, damit nur ein Lauf gleichzeitig arbeitet |

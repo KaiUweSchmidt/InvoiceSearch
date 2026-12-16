@@ -10,7 +10,9 @@
 
     Schritt 2 (-Finish), nach dem Merge der Release-PR:
       Setzt den Tag v<Version> auf origin/main, baut das Artefakt, erstellt das GitHub-Release und eine PR
-      main -> develop, damit die Version auch auf develop stimmt. Auch diese PR mergt der Nutzer.
+      sync/<Version> -> develop, damit die Version auch auf develop stimmt. Der Branch sync/<Version> zeigt auf
+      origin/main; er existiert, weil GitHub den Quell-Branch einer PR nach dem Merge löscht und main sonst
+      verschwinden würde. Auch diese PR mergt der Nutzer (nicht per Squash).
 
     Der Changelog-Eintrag für die Version (CHANGELOG.md, Überschrift "## <Version> (<Datum>)") muss vor
     Schritt 1 auf develop stehen. Den Ablauf beschreibt der Skill "release" und .claude/release.md.
@@ -85,6 +87,9 @@ try {
     Assert-ChangelogEntry
 
     if (-not $Finish) {
+        git ls-remote --exit-code --heads origin main | Out-Null
+        Assert-ExitCode 'Der Branch main existiert nicht auf origin. Bitte zuerst main wiederherstellen (Stand des letzten Release-Tags), bevor ein Release erstellt wird.'
+
         # --- Schritt 1: Release-Branch und PR nach main ---
         $currentBranch = git rev-parse --abbrev-ref HEAD
         Assert-ExitCode 'git rev-parse fehlgeschlagen.'
@@ -167,8 +172,12 @@ try {
     git worktree add --detach $buildTree $tag
     Assert-ExitCode 'Build-Worktree konnte nicht angelegt werden.'
     try {
-        dotnet publish (Join-Path $buildTree $csprojRelPath) -c Release -o $publishDir --self-contained false
+        # Die Konsolen-EXE verweist auf die App, ihr Publish enthält deshalb beide Programme
+        dotnet publish (Join-Path $buildTree 'InvoiceSearch.Cli' 'InvoiceSearch.Cli.csproj') -c Release -o $publishDir --self-contained false
         Assert-ExitCode 'dotnet publish fehlgeschlagen.'
+        foreach ($exe in 'InvoiceSearch.exe', 'InvoiceSearch.Cli.exe') {
+            if (-not (Test-Path (Join-Path $publishDir $exe))) { throw "$exe fehlt im Release-Build." }
+        }
     }
     finally {
         git worktree remove --force $buildTree
@@ -186,13 +195,20 @@ try {
     Assert-ExitCode 'GitHub Release konnte nicht erstellt werden.'
     Write-Host "GitHub Release '$tag' erfolgreich erstellt." -ForegroundColor Green
 
-    Write-Host 'Erstelle Pull Request main -> develop, damit die Version auf develop stimmt ...' -ForegroundColor Cyan
-    $syncBody = "Zieht die Release-Version **$Version** und den Merge-Commit von main nach develop. Nicht per Squash mergen."
-    $syncUrl = gh pr create --base develop --head main --title "Release $Version zurück nach develop" --body $syncBody
-    Assert-ExitCode 'PR main -> develop konnte nicht erstellt werden.'
+    # GitHub löscht den Quell-Branch einer PR beim Merge. Eine PR direkt von main würde main löschen,
+    # deshalb kommt die Rück-PR von einem eigenen Branch, der auf origin/main zeigt.
+    $syncBranch = "sync/${Version}"
+    Write-Host "Lege Branch '$syncBranch' auf origin/main an ..." -ForegroundColor Cyan
+    git push origin "refs/remotes/origin/main:refs/heads/$syncBranch"
+    Assert-ExitCode "Branch '$syncBranch' konnte nicht gepusht werden."
+
+    Write-Host "Erstelle Pull Request '$syncBranch' -> develop, damit die Version auf develop stimmt ..." -ForegroundColor Cyan
+    $syncBody = "Zieht die Release-Version **$Version** und den Merge-Commit von main nach develop. Der Branch '$syncBranch' zeigt auf main, damit GitHub beim Merge nicht main löscht. Nicht per Squash mergen."
+    $syncUrl = gh pr create --base develop --head $syncBranch --title "Release $Version zurück nach develop" --body $syncBody
+    Assert-ExitCode "PR '$syncBranch' -> develop konnte nicht erstellt werden."
     Write-Host "Pull Request erstellt: $syncUrl" -ForegroundColor Green
 
-    Write-Host "`nRelease $Version abgeschlossen. Die PR main -> develop muss noch gemergt werden." -ForegroundColor Green
+    Write-Host "`nRelease $Version abgeschlossen. Die PR '$syncBranch' -> develop muss noch gemergt werden (ohne Squash)." -ForegroundColor Green
 }
 finally {
     Pop-Location

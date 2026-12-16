@@ -247,9 +247,10 @@ public sealed class DocumentCacheRepository : IDisposable
     }
 
     /// <summary>
-    /// Updates classification fields after reclassification. Callers skip manually classified documents.
+    /// Updates classification fields after reclassification. Returns <c>false</c> without changing anything if
+    /// the document was classified by hand or deleted, possibly by another process since it was read.
     /// </summary>
-    public void UpdateClassification(int accountId, string folder, uint uid, string attachmentName,
+    public bool UpdateClassification(int accountId, string folder, uint uid, string attachmentName,
         bool isInvoice, decimal? amount, string? invoiceDate, string? issuer, string? matchedRule)
     {
         using var cmd = _connection.CreateCommand();
@@ -258,6 +259,7 @@ public sealed class DocumentCacheRepository : IDisposable
             SET IsInvoice = @isInvoice, InvoiceAmount = @amount, InvoiceDate = @invoiceDate,
                 InvoiceIssuer = @issuer, MatchedRule = @matchedRule
             WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
+              AND ClassifiedManually = 0
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
         cmd.Parameters.AddWithValue("@folder", folder);
@@ -268,7 +270,7 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.Parameters.AddWithValue("@invoiceDate", invoiceDate ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@issuer", issuer ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@matchedRule", matchedRule ?? (object)DBNull.Value);
-        cmd.ExecuteNonQuery();
+        return cmd.ExecuteNonQuery() > 0;
     }
 
     /// <summary>

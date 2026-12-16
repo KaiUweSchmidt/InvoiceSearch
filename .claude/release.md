@@ -17,8 +17,8 @@ Abweichend von der allgemeinen Reihenfolge (Version vor dem Tag, Skript ab Schri
 
 1. Changelog-PR nach `develop` (Skill Schritt 4 und 5): Der freigegebene Text steht unter `## <x.y.z> (Datum)`, `## Unveröffentlicht` bleibt leer darüber. Das Skript bricht ab, wenn der Eintrag fehlt.
 2. Im Hauptverzeichnis auf aktuellem, sauberem `develop`: `.\Scripts\Release.ps1 -Version <x.y.z>`. Legt `release/<x.y.z>` von `develop` an, setzt die Version in der `.csproj`, pusht und erstellt die PR nach `main` mit dem Changelog-Abschnitt als Text. **Die PR mergt der Nutzer.**
-3. Nach dem Merge: `.\Scripts\Release.ps1 -Version <x.y.z> -Finish`. Prüft, dass auf `origin/main` die Version steht, setzt den Tag auf `origin/main`, baut aus einem Worktree am Tag, legt das GitHub-Release mit dem ZIP an und erstellt die PR `main` → `develop`.
-4. **Die PR `main` → `develop` mergt der Nutzer, ohne Squash**, sonst stimmt die Version auf `develop` nicht überein.
+3. Nach dem Merge: `.\Scripts\Release.ps1 -Version <x.y.z> -Finish`. Prüft, dass auf `origin/main` die Version steht, setzt den Tag auf `origin/main`, baut aus einem Worktree am Tag, legt das GitHub-Release mit dem ZIP an, legt den Branch `sync/<x.y.z>` auf `origin/main` an und erstellt die PR `sync/<x.y.z>` → `develop`. Der Umweg über `sync/` ist nötig, weil GitHub den Quell-Branch einer PR beim Merge löscht und eine PR direkt von `main` `main` löschen würde.
+4. **Die PR `sync/<x.y.z>` → `develop` mergt der Nutzer, ohne Squash**, sonst stimmt die Version auf `develop` nicht überein.
 
 ## Prüfungen nach dem Release
 

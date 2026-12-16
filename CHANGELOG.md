@@ -4,6 +4,18 @@ Alle nennenswerten Änderungen für Anwender. Neueste Version oben.
 
 ## Unveröffentlicht
 
+## 1.2.0 (2026-12-16)
+
+### Neu
+- **Suche und Export ohne Oberfläche:** `InvoiceSearch.Cli.exe --search --export` läuft ohne Fenster und Rückfragen, z. B. über die Windows-Aufgabenplanung. Exitcode und Protokoll zeigen, ob alles geklappt hat. Aufruf und Einrichtung stehen im README.
+- **Nur ein Lauf gleichzeitig:** Suche, Neuklassifizierung und Export starten nicht, solange ein anderes Fenster oder ein geplanter Lauf arbeitet. So wird nichts doppelt verarbeitet oder exportiert.
+
+### Verbessert
+- **Ein defektes Konto stoppt die Suche nicht mehr:** Lehnt ein Server die Anmeldung ab oder ist Outlook nicht verfügbar, durchsucht die App die übrigen Konten und nennt am Ende das betroffene Konto mit dem Grund.
+
+### Behoben
+- **Fenster nach Monitorwechsel wieder sichtbar:** Lag das gespeicherte Fenster nach geänderter Monitoranordnung außerhalb aller Bildschirme, wurde es nirgends angezeigt. Jetzt erscheint es dann zentriert auf dem Hauptmonitor.
+
 ## 1.1.0 (2026-12-14)
 
 ### Neu
