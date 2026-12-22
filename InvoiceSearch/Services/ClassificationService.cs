@@ -190,21 +190,19 @@ public sealed class ClassificationService : IInvoiceClassifier
     }
 
     /// <summary>
-    /// Checks the model's answer against the document text: placeholders copied from the prompt are dropped,
-    /// a swapped date is repaired and an amount that does not occur in the text is marked as uncertain.
-    /// An amount that does not occur in the text and is a stock answer (see <see cref="s_stockAmounts"/>) is dropped.
+    /// Checks the model's answer against the document text: a swapped date is repaired and an amount that does not
+    /// occur in the text is marked as uncertain. An amount that does not occur in the text and is a stock answer
+    /// (see <see cref="s_stockAmounts"/>) is dropped. Types, placeholders and text are already cleaned while reading
+    /// (see the converters of <see cref="InvoiceAnalysis"/>).
     /// </summary>
     private static InvoiceAnalysis CheckAnswer(InvoiceAnalysis analysis, string documentText)
     {
-        var invoiceDate = DropPlaceholder(analysis.InvoiceDate);
         var amountFound = analysis.Amount is not { } amount || InvoiceAmountVerifier.OccursIn(amount, documentText);
         var dropAmount = !amountFound && s_stockAmounts.Contains(analysis.Amount!.Value);
         return analysis with
         {
             Amount = dropAmount ? null : analysis.Amount,
-            InvoiceDate = InvoiceDateCorrector.Correct(invoiceDate, documentText),
-            Issuer = DropPlaceholder(analysis.Issuer),
-            InvoiceNumber = DropPlaceholder(analysis.InvoiceNumber),
+            InvoiceDate = InvoiceDateCorrector.Correct(analysis.InvoiceDate, documentText),
             IsAmountUncertain = !amountFound && !dropAmount
         };
     }
@@ -214,12 +212,6 @@ public sealed class ClassificationService : IInvoiceClassifier
     /// (still returned with the current prompt) and 0. Without a match in the text they carry no information.
     /// </summary>
     private static readonly HashSet<decimal> s_stockAmounts = [123.45m, 0m];
-
-    /// <summary>
-    /// The prompt shows placeholders in angle brackets; a model that finds nothing sometimes returns them unchanged.
-    /// </summary>
-    private static string? DropPlaceholder(string? value)
-        => value?.Trim() is ['<', .., '>'] ? null : value;
 
     /// <summary>
     /// Models sometimes wrap the JSON in a markdown code block despite the JSON format request.
