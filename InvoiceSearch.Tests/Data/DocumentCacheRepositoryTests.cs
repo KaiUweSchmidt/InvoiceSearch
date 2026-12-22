@@ -138,12 +138,13 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc());
 
-        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 500m, "2025-01-01", "New Issuer", null);
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 500m, "2025-01-01", "New Issuer", null, "RE-2025-1");
         var results = _repo.GetAllCachedResults();
 
         Assert.Equal(500m, results[0].InvoiceAmount);
         Assert.Equal("2025-01-01", results[0].InvoiceDate);
         Assert.Equal("New Issuer", results[0].InvoiceIssuer);
+        Assert.Equal("RE-2025-1", results[0].InvoiceNumber);
     }
 
     [Fact]
@@ -151,12 +152,13 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc());
 
-        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, null, null, null, null);
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, null, null, null, null, null);
         var results = _repo.GetAllCachedResults();
 
         Assert.Null(results[0].InvoiceAmount);
         Assert.Null(results[0].InvoiceDate);
         Assert.Null(results[0].InvoiceIssuer);
+        Assert.Null(results[0].InvoiceNumber);
     }
 
 
@@ -267,10 +269,10 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc() with { MatchedRule = "Alt" });
 
-        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 10m, "2024-01-01", "X", "Neu");
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 10m, "2024-01-01", "X", "Neu", null);
         Assert.Equal("Neu", _repo.GetAllCachedResults()[0].MatchedRule);
 
-        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 10m, "2024-01-01", "X", null);
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 10m, "2024-01-01", "X", null, null);
         Assert.Null(_repo.GetAllCachedResults()[0].MatchedRule);
     }
 
@@ -386,13 +388,13 @@ public class DocumentCacheRepositoryTests : IDisposable
     {
         _repo.SaveCachedDocument(CreateDoc() with { IsInvoice = false });
 
-        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 12m, "2026-01-01", "Neu GmbH", "Telekom");
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 12m, "2026-01-01", "Neu GmbH", "Telekom", null);
         var result = Assert.Single(_repo.GetAllCachedResults());
 
         Assert.True(result.IsInvoice);
         Assert.Equal("Telekom", result.MatchedRule);
 
-        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", false, null, null, null, "Werbung");
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", false, null, null, null, "Werbung", null);
         Assert.False(_repo.GetAllCachedResults()[0].IsInvoice);
     }
 
@@ -525,6 +527,7 @@ public class DocumentCacheRepositoryTests : IDisposable
         Assert.True(migrated.IsExcluded);
         Assert.True(migrated.ClassifiedManually);
         Assert.False(migrated.IsInvoice);
+        Assert.Null(migrated.InvoiceNumber);
         Assert.Equal([0x01, 0x02], repo.GetAttachmentData(1, "INBOX", 7, "alt.pdf"));
 
         repo.SaveCachedDocument(CreateDoc(uid: 7, attachmentName: "alt.pdf") with { Folder = "Archiv" });
@@ -532,5 +535,123 @@ public class DocumentCacheRepositoryTests : IDisposable
 
         using var again = new DocumentCacheRepository(connection);
         Assert.Equal(2, again.GetAllCachedResults().Count);
+    }
+
+    [Fact]
+    public void WhenDocumentSavedWithInvoiceNumberThenNumberIsReturnedAndUpdatedOnUpsert()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { InvoiceNumber = "RE-1" });
+        Assert.Equal("RE-1", Assert.Single(_repo.GetAllCachedResults()).InvoiceNumber);
+
+        _repo.SaveCachedDocument(CreateDoc() with { InvoiceNumber = "RE-2" });
+        Assert.Equal("RE-2", Assert.Single(_repo.GetAllCachedResults()).InvoiceNumber);
+    }
+
+    [Fact]
+    public void WhenTableLacksInvoiceNumberThenColumnIsAddedAndAllDataIsKept()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var cmd = connection.CreateCommand())
+        {
+            // Schema of version 1.2.0, before the invoice number was stored.
+            cmd.CommandText = """
+                CREATE TABLE EmailAccounts (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    DisplayName TEXT NOT NULL,
+                    EmailAddress TEXT NOT NULL,
+                    ImapServer TEXT NOT NULL,
+                    ImapPort INTEGER NOT NULL DEFAULT 993,
+                    UseSsl INTEGER NOT NULL DEFAULT 1,
+                    Username TEXT NOT NULL,
+                    EncryptedPassword BLOB NOT NULL
+                );
+                INSERT INTO EmailAccounts (Id, DisplayName, EmailAddress, ImapServer, Username, EncryptedPassword)
+                VALUES (1, 'Test', 'test@example.com', 'imap.example.com', 'user', X'01');
+                CREATE TABLE CachedDocuments (
+                    AccountId INTEGER NOT NULL,
+                    Folder TEXT NOT NULL DEFAULT 'INBOX',
+                    Uid INTEGER NOT NULL,
+                    AttachmentName TEXT NOT NULL,
+                    DocumentText TEXT NOT NULL,
+                    AttachmentData BLOB NOT NULL DEFAULT X'',
+                    "From" TEXT NOT NULL DEFAULT '',
+                    ReceivedDate TEXT NOT NULL DEFAULT '',
+                    Subject TEXT NOT NULL DEFAULT '',
+                    InvoiceAmount REAL,
+                    InvoiceDate TEXT,
+                    InvoiceIssuer TEXT,
+                    IsExcluded INTEGER NOT NULL DEFAULT 0,
+                    ExportedDate TEXT,
+                    MatchedRule TEXT,
+                    IsInvoice INTEGER NOT NULL DEFAULT 1,
+                    ClassifiedManually INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (AccountId, Folder, Uid, AttachmentName),
+                    FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
+                );
+                INSERT INTO CachedDocuments
+                    (AccountId, Folder, Uid, AttachmentName, DocumentText, AttachmentData, "From", ReceivedDate, Subject,
+                     InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule, IsInvoice, ClassifiedManually)
+                VALUES (1, 'Archiv', 7, 'alt.pdf', 'Alter Text', X'0102', 'a@example.com', '2025-03-01T10:00:00.0000000Z',
+                        'Rechnung', 42.5, '2025-02-28', 'Alt GmbH', 1, '2025-03-02T09:00:00.0000000Z', 'Regel', 0, 1);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using var repo = new DocumentCacheRepository(connection);
+        var migrated = Assert.Single(repo.GetAllCachedResults());
+
+        Assert.Null(migrated.InvoiceNumber);
+        Assert.Equal("Archiv", migrated.Folder);
+        Assert.Equal(7u, migrated.Uid);
+        Assert.Equal("a@example.com", migrated.From);
+        Assert.Equal("Rechnung", migrated.Subject);
+        Assert.Equal(42.5m, migrated.InvoiceAmount);
+        Assert.Equal("2025-02-28", migrated.InvoiceDate);
+        Assert.Equal("Alt GmbH", migrated.InvoiceIssuer);
+        Assert.True(migrated.IsExcluded);
+        Assert.NotNull(migrated.ExportedDate);
+        Assert.Equal("Regel", migrated.MatchedRule);
+        Assert.False(migrated.IsInvoice);
+        Assert.True(migrated.ClassifiedManually);
+        Assert.Equal("Alter Text", repo.GetDocumentText(1, "Archiv", 7, "alt.pdf"));
+        Assert.Equal([0x01, 0x02], repo.GetAttachmentData(1, "Archiv", 7, "alt.pdf"));
+
+        repo.SaveCachedDocument(CreateDoc() with { InvoiceNumber = "RE-9" });
+        using var again = new DocumentCacheRepository(connection);
+        Assert.Contains(again.GetAllCachedResults(), r => r.InvoiceNumber == "RE-9");
+    }
+
+    [Fact]
+    public void WhenDocumentIsClassifiedManuallyThenInvoiceNumberIsKept()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { InvoiceNumber = "RE-1" });
+
+        _repo.SetClassifiedManually(1, "INBOX", 1, "invoice.pdf", isInvoice: false);
+
+        Assert.Equal("RE-1", Assert.Single(_repo.GetAllCachedResults()).InvoiceNumber);
+    }
+
+    [Fact]
+    public void WhenManuallyClassifiedDocumentIsReclassifiedThenInvoiceNumberIsKept()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { InvoiceNumber = "RE-1" });
+        _repo.SetClassifiedManually(1, "INBOX", 1, "invoice.pdf", isInvoice: true);
+
+        Assert.False(_repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 1m, null, null, null, "RE-2"));
+
+        Assert.Equal("RE-1", Assert.Single(_repo.GetAllCachedResults()).InvoiceNumber);
+    }
+
+    [Fact]
+    public void WhenDocumentsAreMovedThenInvoiceNumberIsKept()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { InvoiceNumber = "RE-1" });
+
+        Assert.Equal(1, _repo.MoveDocuments(1, "INBOX", 1, "Archiv", 5));
+
+        var moved = Assert.Single(_repo.GetAllCachedResults());
+        Assert.Equal("Archiv", moved.Folder);
+        Assert.Equal("RE-1", moved.InvoiceNumber);
     }
 }

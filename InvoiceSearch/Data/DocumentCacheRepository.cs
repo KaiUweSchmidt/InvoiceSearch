@@ -47,6 +47,7 @@ public sealed class DocumentCacheRepository : IDisposable
                 MatchedRule TEXT,
                 IsInvoice INTEGER NOT NULL DEFAULT 1,
                 ClassifiedManually INTEGER NOT NULL DEFAULT 0,
+                InvoiceNumber TEXT,
                 PRIMARY KEY (AccountId, Folder, Uid, AttachmentName),
                 FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
             """;
@@ -61,6 +62,7 @@ public sealed class DocumentCacheRepository : IDisposable
         // Older versions cached invoices only, so existing rows are invoices.
         EnsureColumn("CachedDocuments", "IsInvoice", "INTEGER NOT NULL DEFAULT 1");
         EnsureColumn("CachedDocuments", "ClassifiedManually", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn("CachedDocuments", "InvoiceNumber", "TEXT");
         MigrateFolderIntoKey();
     }
 
@@ -111,9 +113,11 @@ public sealed class DocumentCacheRepository : IDisposable
             CREATE TABLE CachedDocuments ({CreateTableColumns});
             INSERT INTO CachedDocuments
                 (AccountId, Folder, Uid, AttachmentName, DocumentText, AttachmentData, "From", ReceivedDate, Subject,
-                 InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule, IsInvoice, ClassifiedManually)
+                 InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule, IsInvoice, ClassifiedManually,
+                 InvoiceNumber)
             SELECT AccountId, '{EmailAccount.DefaultFolder}', Uid, AttachmentName, DocumentText, AttachmentData, "From", ReceivedDate, Subject,
-                   InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule, IsInvoice, ClassifiedManually
+                   InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule, IsInvoice, ClassifiedManually,
+                   InvoiceNumber
             FROM CachedDocuments_old;
             DROP TABLE CachedDocuments_old;
             """;
@@ -137,17 +141,18 @@ public sealed class DocumentCacheRepository : IDisposable
             INSERT INTO CachedDocuments
                 (AccountId, Folder, Uid, AttachmentName, DocumentText, AttachmentData,
                  "From", ReceivedDate, Subject, InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule,
-                 IsInvoice, ClassifiedManually)
+                 IsInvoice, ClassifiedManually, InvoiceNumber)
             VALUES
                 (@accountId, @folder, @uid, @attachmentName, @documentText, @attachmentData,
                  @from, @receivedDate, @subject, @amount, @invoiceDate, @issuer, @isExcluded, @exportedDate, @matchedRule,
-                 @isInvoice, @classifiedManually)
+                 @isInvoice, @classifiedManually, @invoiceNumber)
             ON CONFLICT(AccountId, Folder, Uid, AttachmentName) DO UPDATE SET
                 DocumentText = @documentText,
                 AttachmentData = @attachmentData,
                 InvoiceAmount = @amount,
                 InvoiceDate = @invoiceDate,
                 InvoiceIssuer = @issuer,
+                InvoiceNumber = @invoiceNumber,
                 MatchedRule = @matchedRule,
                 IsInvoice = CASE WHEN ClassifiedManually = 1 THEN IsInvoice ELSE @isInvoice END
             """;
@@ -168,6 +173,7 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.Parameters.AddWithValue("@matchedRule", doc.MatchedRule ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@isInvoice", doc.IsInvoice ? 1 : 0);
         cmd.Parameters.AddWithValue("@classifiedManually", doc.ClassifiedManually ? 1 : 0);
+        cmd.Parameters.AddWithValue("@invoiceNumber", doc.InvoiceNumber ?? (object)DBNull.Value);
         cmd.ExecuteNonQuery();
     }
 
@@ -180,7 +186,7 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.CommandText = """
             SELECT AccountId, Folder, Uid, "From", ReceivedDate, Subject, AttachmentName,
                    InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule,
-                   IsInvoice, ClassifiedManually
+                   IsInvoice, ClassifiedManually, InvoiceNumber
             FROM CachedDocuments
             ORDER BY ReceivedDate DESC
             """;
@@ -205,7 +211,8 @@ public sealed class DocumentCacheRepository : IDisposable
                 ExportedDate = reader.IsDBNull(11) ? null : DateTime.TryParse(reader.GetString(11), out var ed) ? ed : null,
                 MatchedRule = reader.IsDBNull(12) ? null : reader.GetString(12),
                 IsInvoice = reader.GetInt32(13) != 0,
-                ClassifiedManually = reader.GetInt32(14) != 0
+                ClassifiedManually = reader.GetInt32(14) != 0,
+                InvoiceNumber = reader.IsDBNull(15) ? null : reader.GetString(15)
             });
         }
 
@@ -251,13 +258,13 @@ public sealed class DocumentCacheRepository : IDisposable
     /// the document was classified by hand or deleted, possibly by another process since it was read.
     /// </summary>
     public bool UpdateClassification(int accountId, string folder, uint uid, string attachmentName,
-        bool isInvoice, decimal? amount, string? invoiceDate, string? issuer, string? matchedRule)
+        bool isInvoice, decimal? amount, string? invoiceDate, string? issuer, string? matchedRule, string? invoiceNumber)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             UPDATE CachedDocuments
             SET IsInvoice = @isInvoice, InvoiceAmount = @amount, InvoiceDate = @invoiceDate,
-                InvoiceIssuer = @issuer, MatchedRule = @matchedRule
+                InvoiceIssuer = @issuer, MatchedRule = @matchedRule, InvoiceNumber = @invoiceNumber
             WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
               AND ClassifiedManually = 0
             """;
@@ -270,6 +277,7 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.Parameters.AddWithValue("@invoiceDate", invoiceDate ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@issuer", issuer ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@matchedRule", matchedRule ?? (object)DBNull.Value);
+        cmd.Parameters.AddWithValue("@invoiceNumber", invoiceNumber ?? (object)DBNull.Value);
         return cmd.ExecuteNonQuery() > 0;
     }
 

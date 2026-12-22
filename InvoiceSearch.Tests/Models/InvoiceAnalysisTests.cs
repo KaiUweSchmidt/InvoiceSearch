@@ -46,6 +46,59 @@ public class InvoiceAnalysisTests
         Assert.Contains("\"issuer\":\"Test Corp\"", json);
     }
 
+    [Theory]
+    [InlineData("\"RE-2024-0815\"", "RE-2024-0815")]
+    [InlineData("4711", "4711")]
+    [InlineData("\"  RE 1\\n\\t2 \"", "RE 1 2")]
+    [InlineData("\"RE\\u202E-1\\u0007\"", "RE -1")]
+    public void WhenModelReturnsInvoiceNumberThenItIsReadAndCleaned(string json, string expected)
+    {
+        var result = JsonSerializer.Deserialize<InvoiceAnalysis>($$"""{"isInvoice": true, "invoiceNumber": {{json}}}""");
+
+        Assert.Equal(expected, result!.InvoiceNumber);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"\"")]
+    [InlineData("\"   \"")]
+    [InlineData("\"N/A\"")]
+    [InlineData("\"null\"")]
+    [InlineData("\"unbekannt\"")]
+    [InlineData("\"---\"")]
+    [InlineData("12.5")]
+    [InlineData("true")]
+    [InlineData("[\"RE-1\"]")]
+    [InlineData("{\"value\": \"RE-1\"}")]
+    public void WhenModelReturnsUnusableInvoiceNumberThenNumberIsNullAndRestIsKept(string json)
+    {
+        var result = JsonSerializer.Deserialize<InvoiceAnalysis>(
+            $$"""{"isInvoice": true, "amount": 10, "invoiceNumber": {{json}}, "issuer": "ACME"}""");
+
+        Assert.NotNull(result);
+        Assert.Null(result.InvoiceNumber);
+        Assert.Equal(10m, result.Amount);
+        Assert.Equal("ACME", result.Issuer);
+    }
+
+    [Fact]
+    public void WhenModelReturnsOverlongInvoiceNumberThenNumberIsNull()
+    {
+        var number = new string('A', LenientInvoiceNumberConverter.MaxLength + 1);
+
+        var result = JsonSerializer.Deserialize<InvoiceAnalysis>($$"""{"isInvoice": true, "invoiceNumber": "{{number}}"}""");
+
+        Assert.Null(result!.InvoiceNumber);
+    }
+
+    [Fact]
+    public void WhenInvoiceNumberIsMissingThenNumberIsNull()
+    {
+        var result = JsonSerializer.Deserialize<InvoiceAnalysis>("""{"isInvoice": true, "amount": 1}""");
+
+        Assert.Null(result!.InvoiceNumber);
+    }
+
     [Fact]
     public void WhenTwoAnalysesHaveSameValuesThenTheyAreEqual()
     {

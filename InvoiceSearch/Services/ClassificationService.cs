@@ -22,7 +22,7 @@ public sealed class ClassificationService : IInvoiceClassifier
     private static readonly string s_systemPrompt = """
         You are a document analyst. Analyze the following document text.
         Determine whether it is an invoice (Rechnung). The document may be in any language (German, English, or other).
-        If it is an invoice, extract the total gross amount, the invoice date, and the issuer (company or person who issued the invoice).
+        If it is an invoice, extract the total gross amount, the invoice date, the issuer (company or person who issued the invoice) and the invoice number.
 
         The following document types are explicitly NOT invoices and must be classified as non-invoices:
         - Gehaltsabrechnungen (payslips, salary statements)
@@ -48,16 +48,18 @@ public sealed class ClassificationService : IInvoiceClassifier
         Respond ONLY with a JSON object, no additional text.
 
         Format for an invoice:
-        {"isInvoice": true, "amount": 123.45, "invoiceDate": "2024-01-15", "issuer": "Company Name GmbH"}
+        {"isInvoice": true, "amount": 123.45, "invoiceDate": "2024-01-15", "issuer": "Company Name GmbH", "invoiceNumber": "RE-2024-0815"}
 
         Format for a non-invoice:
-        {"isInvoice": false, "amount": null, "invoiceDate": null, "issuer": null}
+        {"isInvoice": false, "amount": null, "invoiceDate": null, "issuer": null, "invoiceNumber": null}
 
         Rules:
         - "amount" must be a number (decimal), not a string.
         - "invoiceDate" must be in ISO 8601 format (yyyy-MM-dd).
         - "issuer" is the company or person name that issued/sent the invoice.
         - Use the total/gross amount including tax if available.
+        - "invoiceNumber" is the number the issuer assigned to the invoice (Rechnungsnummer, Rechnungs-Nr., Invoice No.),
+          copied exactly as a string. Not a customer number, order number or tax ID. Use null if there is none.
         """;
 
     private readonly HttpClient _httpClient;
@@ -90,7 +92,7 @@ public sealed class ClassificationService : IInvoiceClassifier
     /// <summary>
     /// Classifies a document. User rules are applied first: a matching Exclude rule rejects the
     /// document without asking the LLM, a matching Include rule forces an invoice and the LLM only
-    /// extracts amount, date and issuer. An e-invoice (UBL or CII XML) is read directly instead of asking
+    /// extracts amount, date, issuer and invoice number. An e-invoice (UBL or CII XML) is read directly instead of asking
     /// the LLM. Without a matching rule the e-invoice or the LLM decides.
     /// Returns <c>null</c> if the document text is empty or the response cannot be parsed.
     /// HTTP errors and timeouts are thrown (<see cref="HttpRequestException"/>, <see cref="TaskCanceledException"/>).
@@ -142,7 +144,7 @@ public sealed class ClassificationService : IInvoiceClassifier
         if (forceInvoice)
         {
             promptBuilder.AppendLine();
-            promptBuilder.AppendLine("A user-defined rule has confirmed that this document is an invoice. Extract amount, invoiceDate and issuer.");
+            promptBuilder.AppendLine("A user-defined rule has confirmed that this document is an invoice. Extract amount, invoiceDate, issuer and invoiceNumber.");
         }
 
         promptBuilder.AppendLine();

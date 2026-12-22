@@ -14,19 +14,19 @@ public class EInvoiceReaderTests
     internal static string CiiInvoice => Sample("XRechnung-CII.xml");
 
     [Fact]
-    public void WhenTextIsUblInvoiceThenPayableAmountDateAndSellerAreRead()
+    public void WhenTextIsUblInvoiceThenPayableAmountDateSellerAndNumberAreRead()
     {
         var result = EInvoiceReader.TryRead(UblInvoice);
 
-        Assert.Equal(new InvoiceAnalysis(true, 399.80m, "2026-11-03", "Muster Haustechnik GmbH & Co. KG") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
+        Assert.Equal(new InvoiceAnalysis(true, 399.80m, "2026-11-03", "Muster Haustechnik GmbH & Co. KG", "RE-2026-0815") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
     }
 
     [Fact]
-    public void WhenTextIsCiiInvoiceThenDuePayableAmountDateAndSellerAreRead()
+    public void WhenTextIsCiiInvoiceThenDuePayableAmountDateSellerAndNumberAreRead()
     {
         var result = EInvoiceReader.TryRead(CiiInvoice);
 
-        Assert.Equal(new InvoiceAnalysis(true, 1234.49m, "2026-12-05", "Beispiel Bürobedarf AG") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
+        Assert.Equal(new InvoiceAnalysis(true, 1234.49m, "2026-12-05", "Beispiel Bürobedarf AG", "2026-4711") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
     }
 
     [Fact]
@@ -70,7 +70,7 @@ public class EInvoiceReaderTests
 
         var result = EInvoiceReader.TryRead(text);
 
-        Assert.Equal(new InvoiceAnalysis(true, 1234.49m, "2026-12-05", "Beispiel Bürobedarf AG")
+        Assert.Equal(new InvoiceAnalysis(true, 1234.49m, "2026-12-05", "Beispiel Bürobedarf AG", "2026-4711")
             { MatchedRule = EInvoiceReader.CreditNoteRuleName }, result);
     }
 
@@ -103,7 +103,7 @@ public class EInvoiceReaderTests
 
         var result = EInvoiceReader.TryRead(text);
 
-        Assert.Equal(new InvoiceAnalysis(true, 25.00m, "2026-10-01", "Muster Versand")
+        Assert.Equal(new InvoiceAnalysis(true, 25.00m, "2026-10-01", "Muster Versand", "GS-1")
             { MatchedRule = EInvoiceReader.CreditNoteRuleName }, result);
     }
 
@@ -202,5 +202,47 @@ public class EInvoiceReaderTests
         Assert.True(result!.IsInvoice);
         Assert.True(result.Amount is null || result.InvoiceDate is null);
         Assert.Equal("Muster Haustechnik GmbH & Co. KG", result.Issuer);
+    }
+
+    [Fact]
+    public void WhenUblHasNoInvoiceNumberThenNumberIsNullButInvoiceIsRecognized()
+    {
+        var text = UblInvoice.Replace("<cbc:ID>RE-2026-0815</cbc:ID>", "", StringComparison.Ordinal);
+
+        var result = EInvoiceReader.TryRead(text);
+
+        Assert.True(result!.IsInvoice);
+        Assert.Null(result.InvoiceNumber);
+    }
+
+    [Fact]
+    public void WhenCiiHasNoDocumentNumberThenContextIdIsNotUsed()
+    {
+        var text = CiiInvoice.Replace("<ram:ID>2026-4711</ram:ID>", "", StringComparison.Ordinal);
+
+        var result = EInvoiceReader.TryRead(text);
+
+        Assert.True(result!.IsInvoice);
+        Assert.Null(result.InvoiceNumber);
+    }
+
+    [Fact]
+    public void WhenInvoiceNumberContainsLineBreaksAndControlCharactersThenTheyAreRemoved()
+    {
+        var text = CiiInvoice.Replace("<ram:ID>2026-4711</ram:ID>",
+            "<ram:ID>\n  2026&#x9;-&#x202E;4711\r\n</ram:ID>", StringComparison.Ordinal);
+
+        Assert.Equal("2026 - 4711", EInvoiceReader.TryRead(text)?.InvoiceNumber);
+    }
+
+    [Fact]
+    public void WhenInvoiceNumberIsTooLongThenNumberIsNull()
+    {
+        var text = UblInvoice.Replace("RE-2026-0815", new string('9', 65), StringComparison.Ordinal);
+
+        var result = EInvoiceReader.TryRead(text);
+
+        Assert.True(result!.IsInvoice);
+        Assert.Null(result.InvoiceNumber);
     }
 }

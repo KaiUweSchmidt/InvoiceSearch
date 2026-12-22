@@ -15,6 +15,7 @@ public sealed record InvoiceSearchResult
     public decimal? InvoiceAmount { get; init; }
     public string? InvoiceDate { get; init; }
     public string? InvoiceIssuer { get; init; }
+    public string? InvoiceNumber { get; init; }
     public bool IsExcluded { get; init; }
     public DateTime? ExportedDate { get; init; }
     public string? MatchedRule { get; init; }

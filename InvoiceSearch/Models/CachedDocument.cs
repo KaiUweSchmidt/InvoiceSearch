@@ -17,6 +17,7 @@ public sealed record CachedDocument
     public decimal? InvoiceAmount { get; init; }
     public string? InvoiceDate { get; init; }
     public string? InvoiceIssuer { get; init; }
+    public string? InvoiceNumber { get; init; }
     public bool IsExcluded { get; init; }
     public DateTime? ExportedDate { get; init; }
     public string? MatchedRule { get; init; }
@@ -38,6 +39,7 @@ public sealed record CachedDocument
         InvoiceAmount = InvoiceAmount,
         InvoiceDate = InvoiceDate,
         InvoiceIssuer = InvoiceIssuer,
+        InvoiceNumber = InvoiceNumber,
         IsExcluded = IsExcluded,
         ExportedDate = ExportedDate,
         MatchedRule = MatchedRule,

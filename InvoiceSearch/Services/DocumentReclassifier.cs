@@ -53,7 +53,8 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
 
         if (!cache.UpdateClassification(
             document.AccountId, document.Folder, document.Uid, document.AttachmentName,
-            analysis.IsInvoice, analysis.Amount, analysis.InvoiceDate, analysis.Issuer, analysis.MatchedRule))
+            analysis.IsInvoice, analysis.Amount, analysis.InvoiceDate, analysis.Issuer, analysis.MatchedRule,
+            analysis.InvoiceNumber))
         {
             return new Result(Outcome.SkippedManual);
         }
@@ -64,6 +65,7 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
             InvoiceAmount = analysis.Amount,
             InvoiceDate = analysis.InvoiceDate,
             InvoiceIssuer = analysis.Issuer,
+            InvoiceNumber = analysis.InvoiceNumber,
             MatchedRule = analysis.MatchedRule
         });
     }
