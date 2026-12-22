@@ -30,6 +30,15 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 - Umfangreiche Ausschlussliste (Gehaltsabrechnungen, Versicherungsbescheide, Angebote, Kontoauszüge u. v. m.)
 - Benutzerdefinierte Klassifikationsregeln zur Feinsteuerung der Erkennung (siehe [Klassifikationsregeln](#klassifikationsregeln))
 
+### E-Rechnungen (XRechnung)
+- XML-Anhänge im Format einer E-Rechnung nach EN 16931 werden ohne KI-Modell gelesen, in beiden Syntaxen: UBL (`Invoice`) und CII (`CrossIndustryInvoice`), erkannt am Namensraum des Wurzelelements
+- Übernommen werden Zahlbetrag (fehlt er, der Bruttobetrag), Rechnungsdatum und Verkäufer als Aussteller. Die Spalte *Regel* zeigt „E-Rechnung“
+- Gutschriften (UBL `CreditNote` oder Rechnungsart 381) gelten als keine Rechnung, Spalte *Regel* „E-Rechnung (Gutschrift)“
+- Klassifikationsregeln gelten weiter: Ausschließen lehnt auch eine E-Rechnung ab, bei Einschließen steht der Regelname in der Spalte *Regel*
+- Ollama wird für E-Rechnungen nicht gebraucht; das gilt auch für *Neu klassifizieren*, das bereits gespeicherte E-Rechnungen so nachträglich erkennt
+- Das XML wird sicher gelesen (keine DTD, keine externen Verweise, höchstens 20 Mio. Zeichen). Anderes oder defektes XML geht wie bisher als Text an das Modell
+- Nicht unterstützt: in PDFs eingebettetes XML (ZUGFeRD/Factur-X); diese PDFs prüft weiter das Modell anhand ihres Textes
+
 ### Klassifikationsregeln
 Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Aktion an. Sie werden fest vor dem KI-Modell angewendet, das Ergebnis hängt also nicht vom Modell ab:
 
@@ -175,6 +184,7 @@ InvoiceSearch/
 │   ├── ClassificationService.cs   # Ollama-Kommunikation & Prompt-Aufbau (IInvoiceClassifier)
 │   ├── ClassifierUnavailableException.cs  # Ausfall des Klassifizierers
 │   ├── CredentialProtector.cs     # DPAPI-Verschlüsselung
+│   ├── EInvoiceReader.cs          # E-Rechnungen (UBL, CII) ohne Modell lesen
 │   ├── ImapTestService.cs         # IMAP-Verbindungstest
 │   ├── MailProcessor.cs           # Verarbeitung geholter E-Mails: Text, Klassifizierung, Fehlerzählung
 │   ├── ExportWorkflow.cs          # Ablauf: offene Rechnungen exportieren

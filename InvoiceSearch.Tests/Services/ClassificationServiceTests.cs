@@ -253,6 +253,80 @@ public class ClassificationServiceTests
     }
 
     [Fact]
+    public async Task WhenDocumentIsUblEInvoiceThenFieldsAreReadWithoutOllama()
+    {
+        var service = new ClassificationService(new HttpClient(new StatusHandler(HttpStatusCode.ServiceUnavailable)));
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(EInvoiceReaderTests.UblInvoice), []);
+
+        Assert.Equal(new InvoiceAnalysis(true, 399.80m, "2026-11-03", "Muster Haustechnik GmbH & Co. KG") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
+    }
+
+    [Fact]
+    public async Task WhenDocumentIsCiiEInvoiceThenFieldsAreReadWithoutOllama()
+    {
+        var (service, handler) = Create(NonInvoiceJson);
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(EInvoiceReaderTests.CiiInvoice), []);
+
+        Assert.Equal(0, handler.CallCount);
+        Assert.Equal(new InvoiceAnalysis(true, 1234.49m, "2026-12-05", "Beispiel Bürobedarf AG") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
+    }
+
+    [Fact]
+    public async Task WhenExcludeRuleMatchesEInvoiceThenItIsNoInvoice()
+    {
+        var (service, handler) = Create(InvoiceJson);
+        var rules = new[] { Rule("Haustechnik", "muster haustechnik", ClassificationRuleMatcher.ExcludeAction) };
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(EInvoiceReaderTests.UblInvoice), rules);
+
+        Assert.Equal(0, handler.CallCount);
+        Assert.False(result!.IsInvoice);
+        Assert.Equal("Haustechnik", result.MatchedRule);
+    }
+
+    [Fact]
+    public async Task WhenIncludeRuleMatchesEInvoiceThenRuleNameIsShownAndFieldsComeFromXml()
+    {
+        var (service, handler) = Create(NonInvoiceJson);
+        var rules = new[] { Rule("Büro", "bürobedarf", ClassificationRuleMatcher.IncludeAction) };
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(EInvoiceReaderTests.CiiInvoice), rules);
+
+        Assert.Equal(0, handler.CallCount);
+        Assert.True(result!.IsInvoice);
+        Assert.Equal(1234.49m, result.Amount);
+        Assert.Equal("Büro", result.MatchedRule);
+    }
+
+    [Fact]
+    public async Task WhenDocumentIsOtherXmlThenModelDecidesAsBefore()
+    {
+        var (service, handler) = Create(InvoiceJson);
+        const string xml = """<?xml version="1.0"?><order xmlns="urn:example:order"><total>99.90</total></order>""";
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(xml), []);
+
+        Assert.Equal(1, handler.CallCount);
+        Assert.Contains("urn:example:order", handler.LastPrompt);
+        Assert.Equal(new InvoiceAnalysis(true, 99.9m, "2024-05-02", "Stadtwerke"), result);
+    }
+
+    [Fact]
+    public async Task WhenEInvoiceXmlIsBrokenThenModelDecidesAsBefore()
+    {
+        var (service, handler) = Create(NonInvoiceJson);
+        var broken = EInvoiceReaderTests.UblInvoice[..(EInvoiceReaderTests.UblInvoice.Length / 2)];
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(broken), []);
+
+        Assert.Equal(1, handler.CallCount);
+        Assert.False(result!.IsInvoice);
+        Assert.Null(result.MatchedRule);
+    }
+
+    [Fact]
     public async Task WhenModelAnswerIsJsonNullThenResultIsNull()
     {
         var (service, _) = Create("null");

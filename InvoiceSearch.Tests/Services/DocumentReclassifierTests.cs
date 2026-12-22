@@ -95,6 +95,29 @@ public class DocumentReclassifierTests : IDisposable
         Assert.Equal("Strom", stored.MatchedRule);
     }
 
+    private sealed class UnreachableOllamaHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => throw new HttpRequestException("Connection refused");
+    }
+
+    [Fact]
+    public async Task WhenCachedTextIsEInvoiceThenReclassificationStoresItsFieldsWithoutOllama()
+    {
+        var document = Store(EInvoiceReaderTests.CiiInvoice);
+        var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));
+
+        var result = await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Equal(DocumentReclassifier.Outcome.Updated, result.Outcome);
+        var stored = Stored();
+        Assert.True(stored.IsInvoice);
+        Assert.Equal(1234.49m, stored.InvoiceAmount);
+        Assert.Equal("2026-12-05", stored.InvoiceDate);
+        Assert.Equal("Beispiel Bürobedarf AG", stored.InvoiceIssuer);
+        Assert.Equal(EInvoiceReader.MatchedRuleName, stored.MatchedRule);
+    }
+
     [Fact]
     public async Task WhenDocumentIsClassifiedAgainThenClassifierGetsStoredTextAndMetadata()
     {
