@@ -4,6 +4,9 @@ Alle nennenswerten Änderungen für Anwender. Neueste Version oben.
 
 ## Unveröffentlicht
 
+### Neu
+- **E-Rechnungen (XRechnung) werden direkt gelesen:** XML-Anhänge in UBL- oder CII-Syntax erkennt die App als Rechnung und übernimmt Zahlbetrag, Rechnungsdatum und Aussteller aus den Feldern, ohne das KI-Modell zu fragen, also auch ohne laufendes Ollama. Die Spalte „Regel“ zeigt dann „E-Rechnung“; Gutschriften erscheinen ebenfalls, damit sie dem Steuerberater vorliegen, und sind dort mit „E-Rechnung (Gutschrift)“ gekennzeichnet. Ausschlussregeln greifen weiter, und *Neu klassifizieren* erkennt auch bereits gespeicherte E-Rechnungen.
+
 ## 1.2.0 (2026-12-16)
 
 ### Neu

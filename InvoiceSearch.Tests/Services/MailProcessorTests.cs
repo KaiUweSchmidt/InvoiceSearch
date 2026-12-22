@@ -280,4 +280,27 @@ public class MailProcessorTests
 
         Assert.Null(processor.LastCompletedUid);
     }
+
+    private sealed class UnreachableOllamaHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => throw new HttpRequestException("Connection refused");
+    }
+
+    [Fact]
+    public async Task WhenXmlAttachmentIsEInvoiceThenItIsCachedAsInvoiceWithoutOllama()
+    {
+        var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));
+        var processor = new MailProcessor(classifier, rules: null);
+        byte[] data = [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(EInvoiceReaderTests.UblInvoice)];
+
+        var document = Assert.Single(await CollectAsync(processor, [Mail(1, Binary("xrechnung.xml", data))]));
+
+        Assert.True(document.IsInvoice);
+        Assert.Equal(399.80m, document.InvoiceAmount);
+        Assert.Equal("2026-11-03", document.InvoiceDate);
+        Assert.Equal("Muster Haustechnik GmbH & Co. KG", document.InvoiceIssuer);
+        Assert.Equal(EInvoiceReader.MatchedRuleName, document.MatchedRule);
+        Assert.Equal(0, processor.UncheckedAttachments);
+    }
 }
