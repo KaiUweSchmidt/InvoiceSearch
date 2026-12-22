@@ -20,7 +20,9 @@ public sealed record CachedDocument
     public bool IsAmountUncertain { get; init; }
     public string? InvoiceDate { get; init; }
     public string? InvoiceIssuer { get; init; }
+    public bool IsIssuerUncertain { get; init; }
     public string? InvoiceNumber { get; init; }
+    public bool IsInvoiceNumberUncertain { get; init; }
     public bool IsExcluded { get; init; }
     public DateTime? ExportedDate { get; init; }
     public string? MatchedRule { get; init; }
@@ -43,7 +45,9 @@ public sealed record CachedDocument
         IsAmountUncertain = IsAmountUncertain,
         InvoiceDate = InvoiceDate,
         InvoiceIssuer = InvoiceIssuer,
+        IsIssuerUncertain = IsIssuerUncertain,
         InvoiceNumber = InvoiceNumber,
+        IsInvoiceNumberUncertain = IsInvoiceNumberUncertain,
         IsExcluded = IsExcluded,
         ExportedDate = ExportedDate,
         MatchedRule = MatchedRule,

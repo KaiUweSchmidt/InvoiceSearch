@@ -56,7 +56,7 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
         if (!cache.UpdateClassification(
             document.AccountId, document.Folder, document.Uid, document.AttachmentName,
             analysis.IsInvoice, analysis.Amount, analysis.InvoiceDate, analysis.Issuer, analysis.MatchedRule,
-            analysis.InvoiceNumber, analysis.IsAmountUncertain))
+            analysis.InvoiceNumber, analysis.IsAmountUncertain, analysis.IsIssuerUncertain, analysis.IsInvoiceNumberUncertain))
         {
             return new Result(Outcome.SkippedManual);
         }
@@ -68,7 +68,9 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
             IsAmountUncertain = analysis.IsAmountUncertain,
             InvoiceDate = analysis.InvoiceDate,
             InvoiceIssuer = analysis.Issuer,
+            IsIssuerUncertain = analysis.IsIssuerUncertain,
             InvoiceNumber = analysis.InvoiceNumber,
+            IsInvoiceNumberUncertain = analysis.IsInvoiceNumberUncertain,
             MatchedRule = analysis.MatchedRule
         });
     }

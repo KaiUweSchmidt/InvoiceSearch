@@ -50,6 +50,8 @@ public sealed class DocumentCacheRepository : IDisposable
                 InvoiceNumber TEXT,
                 ContentHash TEXT,
                 AmountUncertain INTEGER NOT NULL DEFAULT 0,
+                IssuerUncertain INTEGER NOT NULL DEFAULT 0,
+                InvoiceNumberUncertain INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (AccountId, Folder, Uid, AttachmentName),
                 FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
             """;
@@ -67,6 +69,8 @@ public sealed class DocumentCacheRepository : IDisposable
         EnsureColumn("CachedDocuments", "InvoiceNumber", "TEXT");
         EnsureColumn("CachedDocuments", "ContentHash", "TEXT");
         EnsureColumn("CachedDocuments", "AmountUncertain", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn("CachedDocuments", "IssuerUncertain", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn("CachedDocuments", "InvoiceNumberUncertain", "INTEGER NOT NULL DEFAULT 0");
         MigrateFolderIntoKey();
         BackfillContentHashes();
 
@@ -193,11 +197,13 @@ public sealed class DocumentCacheRepository : IDisposable
             INSERT INTO CachedDocuments
                 (AccountId, Folder, Uid, AttachmentName, DocumentText, AttachmentData,
                  "From", ReceivedDate, Subject, InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule,
-                 IsInvoice, ClassifiedManually, InvoiceNumber, ContentHash, AmountUncertain)
+                 IsInvoice, ClassifiedManually, InvoiceNumber, ContentHash, AmountUncertain, IssuerUncertain,
+                 InvoiceNumberUncertain)
             VALUES
                 (@accountId, @folder, @uid, @attachmentName, @documentText, @attachmentData,
                  @from, @receivedDate, @subject, @amount, @invoiceDate, @issuer, @isExcluded, @exportedDate, @matchedRule,
-                 @isInvoice, @classifiedManually, @invoiceNumber, @contentHash, @amountUncertain)
+                 @isInvoice, @classifiedManually, @invoiceNumber, @contentHash, @amountUncertain, @issuerUncertain,
+                 @invoiceNumberUncertain)
             ON CONFLICT(AccountId, Folder, Uid, AttachmentName) DO UPDATE SET
                 DocumentText = @documentText,
                 AttachmentData = @attachmentData,
@@ -206,7 +212,9 @@ public sealed class DocumentCacheRepository : IDisposable
                 AmountUncertain = @amountUncertain,
                 InvoiceDate = @invoiceDate,
                 InvoiceIssuer = @issuer,
+                IssuerUncertain = @issuerUncertain,
                 InvoiceNumber = @invoiceNumber,
+                InvoiceNumberUncertain = @invoiceNumberUncertain,
                 MatchedRule = @matchedRule,
                 IsInvoice = CASE WHEN ClassifiedManually = 1 THEN IsInvoice ELSE @isInvoice END
             """;
@@ -230,6 +238,8 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.Parameters.AddWithValue("@invoiceNumber", doc.InvoiceNumber ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@contentHash", contentHash ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@amountUncertain", doc.IsAmountUncertain ? 1 : 0);
+        cmd.Parameters.AddWithValue("@issuerUncertain", doc.IsIssuerUncertain ? 1 : 0);
+        cmd.Parameters.AddWithValue("@invoiceNumberUncertain", doc.IsInvoiceNumberUncertain ? 1 : 0);
         cmd.ExecuteNonQuery();
     }
 
@@ -274,6 +284,7 @@ public sealed class DocumentCacheRepository : IDisposable
             SELECT AccountId, Folder, Uid, "From", ReceivedDate, Subject, AttachmentName,
                    InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule,
                    IsInvoice, ClassifiedManually, InvoiceNumber, ContentHash, AmountUncertain,
+                   IssuerUncertain, InvoiceNumberUncertain,
                    CASE WHEN ContentHash IS NULL THEN 1 ELSE COUNT(*) OVER (PARTITION BY ContentHash) END,
                    CASE WHEN ContentHash IS NULL THEN 1 ELSE ROW_NUMBER() OVER (
                        PARTITION BY ContentHash ORDER BY ReceivedDate, AccountId, Folder, Uid, AttachmentName) END
@@ -305,8 +316,10 @@ public sealed class DocumentCacheRepository : IDisposable
                 InvoiceNumber = reader.IsDBNull(15) ? null : reader.GetString(15),
                 ContentHash = reader.IsDBNull(16) ? null : reader.GetString(16),
                 IsAmountUncertain = reader.GetInt32(17) != 0,
-                CopyCount = reader.GetInt32(18),
-                IsDuplicate = reader.GetInt64(19) > 1
+                IsIssuerUncertain = reader.GetInt32(18) != 0,
+                IsInvoiceNumberUncertain = reader.GetInt32(19) != 0,
+                CopyCount = reader.GetInt32(20),
+                IsDuplicate = reader.GetInt64(21) > 1
             });
         }
 
@@ -353,13 +366,14 @@ public sealed class DocumentCacheRepository : IDisposable
     /// </summary>
     public bool UpdateClassification(int accountId, string folder, uint uid, string attachmentName,
         bool isInvoice, decimal? amount, string? invoiceDate, string? issuer, string? matchedRule, string? invoiceNumber,
-        bool amountUncertain = false)
+        bool amountUncertain = false, bool issuerUncertain = false, bool invoiceNumberUncertain = false)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             UPDATE CachedDocuments
             SET IsInvoice = @isInvoice, InvoiceAmount = @amount, AmountUncertain = @amountUncertain, InvoiceDate = @invoiceDate,
-                InvoiceIssuer = @issuer, MatchedRule = @matchedRule, InvoiceNumber = @invoiceNumber
+                InvoiceIssuer = @issuer, IssuerUncertain = @issuerUncertain, MatchedRule = @matchedRule,
+                InvoiceNumber = @invoiceNumber, InvoiceNumberUncertain = @invoiceNumberUncertain
             WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
               AND ClassifiedManually = 0
             """;
@@ -374,6 +388,8 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.Parameters.AddWithValue("@matchedRule", matchedRule ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@invoiceNumber", invoiceNumber ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@amountUncertain", amountUncertain ? 1 : 0);
+        cmd.Parameters.AddWithValue("@issuerUncertain", issuerUncertain ? 1 : 0);
+        cmd.Parameters.AddWithValue("@invoiceNumberUncertain", invoiceNumberUncertain ? 1 : 0);
         return cmd.ExecuteNonQuery() > 0;
     }
 

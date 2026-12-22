@@ -24,7 +24,21 @@ public sealed record InvoiceSearchResult
 
     public string? InvoiceDate { get; init; }
     public string? InvoiceIssuer { get; init; }
+
+    /// <summary>The model's issuer does not occur in the document text; it may be invented.</summary>
+    public bool IsIssuerUncertain { get; init; }
+
+    /// <summary>Display text for the issuer column, with a warning sign for an uncertain issuer.</summary>
+    public string? InvoiceIssuerText => IsIssuerUncertain ? $"{InvoiceIssuer} ⚠" : InvoiceIssuer;
+
     public string? InvoiceNumber { get; init; }
+
+    /// <summary>The model's invoice number does not occur in the document text; it may be invented.</summary>
+    public bool IsInvoiceNumberUncertain { get; init; }
+
+    /// <summary>Display text for the invoice number column, with a warning sign for an uncertain number.</summary>
+    public string? InvoiceNumberText => IsInvoiceNumberUncertain ? $"{InvoiceNumber} ⚠" : InvoiceNumber;
+
     public bool IsExcluded { get; init; }
     public DateTime? ExportedDate { get; init; }
     public string? MatchedRule { get; init; }

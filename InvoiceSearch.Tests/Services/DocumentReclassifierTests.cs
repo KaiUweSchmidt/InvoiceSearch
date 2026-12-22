@@ -92,6 +92,24 @@ public class DocumentReclassifierTests : IDisposable
     }
 
     [Fact]
+    public async Task WhenClassifierMarksIssuerAndNumberUncertainThenMarksAreStoredAndReturned()
+    {
+        var document = Store("Rechnung 4711");
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(true, 47.11m, "2026-01-15", "Erfunden AG", "X-99")
+        {
+            IsIssuerUncertain = true,
+            IsInvoiceNumberUncertain = true
+        });
+
+        var result = await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.True(result.Updated!.IsIssuerUncertain);
+        Assert.True(result.Updated.IsInvoiceNumberUncertain);
+        Assert.True(Stored().IsIssuerUncertain);
+        Assert.True(Stored().IsInvoiceNumberUncertain);
+    }
+
+    [Fact]
     public async Task WhenClassifierAnswersThenFieldsAreStoredAndReturned()
     {
         var document = Store("Rechnung 4711");
