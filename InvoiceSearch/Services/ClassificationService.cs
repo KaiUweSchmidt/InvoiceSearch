@@ -191,10 +191,10 @@ public sealed class ClassificationService : IInvoiceClassifier
     }
 
     /// <summary>
-    /// Checks the model's answer against the document text: a swapped date is repaired and an amount that does not
-    /// occur in the text is marked as uncertain. An amount that does not occur in the text and is a stock answer
-    /// (see <see cref="s_stockAmounts"/>) is dropped. Types, placeholders and text are already cleaned while reading
-    /// (see the converters of <see cref="InvoiceAnalysis"/>).
+    /// Checks the model's answer against the document text: a swapped date is repaired and an amount, issuer or
+    /// invoice number that does not occur in the text is marked as uncertain. An amount that does not occur in the
+    /// text and is a stock answer (see <see cref="s_stockAmounts"/>) is dropped. Types, placeholders and text are
+    /// already cleaned while reading (see the converters of <see cref="InvoiceAnalysis"/>).
     /// </summary>
     private static InvoiceAnalysis CheckAnswer(InvoiceAnalysis analysis, string documentText)
     {
@@ -204,7 +204,10 @@ public sealed class ClassificationService : IInvoiceClassifier
         {
             Amount = dropAmount ? null : analysis.Amount,
             InvoiceDate = InvoiceDateCorrector.Correct(analysis.InvoiceDate, documentText),
-            IsAmountUncertain = !amountFound && !dropAmount
+            IsAmountUncertain = !amountFound && !dropAmount,
+            IsIssuerUncertain = analysis.Issuer is { } issuer && !InvoiceFieldVerifier.IssuerOccursIn(issuer, documentText),
+            IsInvoiceNumberUncertain = analysis.InvoiceNumber is { } number
+                && !InvoiceFieldVerifier.InvoiceNumberOccursIn(number, documentText)
         };
     }
 

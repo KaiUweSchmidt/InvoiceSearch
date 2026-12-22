@@ -60,6 +60,30 @@ public class InvoiceSearchResultTests
     }
 
     [Fact]
+    public void WhenIssuerOrNumberIsUncertainThenWarningSignIsShown()
+    {
+        var uncertain = new InvoiceSearchResult
+        {
+            InvoiceIssuer = "Erfunden AG", IsIssuerUncertain = true, InvoiceNumber = "X-99", IsInvoiceNumberUncertain = true
+        };
+        var certain = new InvoiceSearchResult { InvoiceIssuer = "Muster GmbH", InvoiceNumber = "RE-1" };
+
+        Assert.Equal("Erfunden AG ⚠", uncertain.InvoiceIssuerText);
+        Assert.Equal("X-99 ⚠", uncertain.InvoiceNumberText);
+        Assert.Equal("Muster GmbH", certain.InvoiceIssuerText);
+        Assert.Equal("RE-1", certain.InvoiceNumberText);
+    }
+
+    [Fact]
+    public void WhenCachedDocumentHasUncertainIssuerAndNumberThenSearchResultKeepsTheMarks()
+    {
+        var result = new CachedDocument { IsIssuerUncertain = true, IsInvoiceNumberUncertain = true }.ToSearchResult();
+
+        Assert.True(result.IsIssuerUncertain);
+        Assert.True(result.IsInvoiceNumberUncertain);
+    }
+
+    [Fact]
     public void WhenCreatedWithDefaultsThenStringPropertiesAreEmpty()
     {
         var result = new InvoiceSearchResult();

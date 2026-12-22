@@ -24,4 +24,16 @@ public sealed record InvoiceAnalysis(
     /// </summary>
     [JsonIgnore]
     public bool IsAmountUncertain { get; init; }
+
+    /// <summary>
+    /// The model returned an issuer that does not occur in the document text; it may be invented.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsIssuerUncertain { get; init; }
+
+    /// <summary>
+    /// The model returned an invoice number that does not occur in the document text; it may be invented.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsInvoiceNumberUncertain { get; init; }
 }

@@ -234,7 +234,9 @@ public sealed class MailProcessor
             IsAmountUncertain = analysis.IsAmountUncertain,
             InvoiceDate = analysis.InvoiceDate,
             InvoiceIssuer = analysis.Issuer,
+            IsIssuerUncertain = analysis.IsIssuerUncertain,
             InvoiceNumber = analysis.InvoiceNumber,
+            IsInvoiceNumberUncertain = analysis.IsInvoiceNumberUncertain,
             MatchedRule = analysis.MatchedRule
         };
     }

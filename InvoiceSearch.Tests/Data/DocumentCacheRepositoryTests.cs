@@ -177,6 +177,45 @@ public class DocumentCacheRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void WhenUncertainIssuerAndNumberAreSavedThenTheyAreLoadedAsUncertain()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { IsIssuerUncertain = true, IsInvoiceNumberUncertain = true });
+
+        var result = Assert.Single(_repo.GetAllCachedResults());
+        Assert.True(result.IsIssuerUncertain);
+        Assert.True(result.IsInvoiceNumberUncertain);
+        Assert.False(result.IsAmountUncertain);
+    }
+
+    [Fact]
+    public void WhenDocumentIsSavedAgainWithCertainIssuerAndNumberThenMarksAreRemoved()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { IsIssuerUncertain = true, IsInvoiceNumberUncertain = true });
+        _repo.SaveCachedDocument(CreateDoc());
+
+        var result = Assert.Single(_repo.GetAllCachedResults());
+        Assert.False(result.IsIssuerUncertain);
+        Assert.False(result.IsInvoiceNumberUncertain);
+    }
+
+    [Fact]
+    public void WhenReclassificationMarksOrClearsUncertainIssuerAndNumberThenMarksAreStored()
+    {
+        _repo.SaveCachedDocument(CreateDoc());
+
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 500m, null, "Erfunden AG", null, "X-1",
+            issuerUncertain: true, invoiceNumberUncertain: true);
+        var marked = Assert.Single(_repo.GetAllCachedResults());
+        Assert.True(marked.IsIssuerUncertain);
+        Assert.True(marked.IsInvoiceNumberUncertain);
+
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 500m, null, "Erfunden AG", null, "X-1");
+        var cleared = Assert.Single(_repo.GetAllCachedResults());
+        Assert.False(cleared.IsIssuerUncertain);
+        Assert.False(cleared.IsInvoiceNumberUncertain);
+    }
+
+    [Fact]
     public void WhenUpdateClassificationWithNullsThenFieldsAreCleared()
     {
         _repo.SaveCachedDocument(CreateDoc());
@@ -882,6 +921,9 @@ public class DocumentCacheRepositoryTests : IDisposable
         Assert.Equal("RE-7", a.InvoiceNumber);
         Assert.Equal(42.5m, a.InvoiceAmount);
         Assert.False(a.IsAmountUncertain);
+        Assert.Equal("Alt GmbH", a.InvoiceIssuer);
+        Assert.False(a.IsIssuerUncertain);
+        Assert.False(a.IsInvoiceNumberUncertain);
         Assert.Equal("Regel", a.MatchedRule);
         Assert.True(b.IsExcluded);
         Assert.Null(b.ExportedDate);

@@ -106,8 +106,30 @@
                         </Style>
                     </DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>
-                <DataGridTextColumn Header="Rechnungsersteller" Binding="{Binding InvoiceIssuer}" Width="160"/>
-                <DataGridTextColumn Header="Rechnungsnummer" Binding="{Binding InvoiceNumber}" Width="130"/>
+                <DataGridTextColumn Header="Rechnungsersteller" Binding="{Binding InvoiceIssuerText}" SortMemberPath="InvoiceIssuer" ClipboardContentBinding="{Binding InvoiceIssuer}" Width="160">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsIssuerUncertain}" Value="True">
+                                    <Setter Property="FontWeight" Value="Bold"/>
+                                    <Setter Property="ToolTip" Value="Der Rechnungsersteller steht so nicht im Dokument. Bitte im Anhang prüfen."/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+                <DataGridTextColumn Header="Rechnungsnummer" Binding="{Binding InvoiceNumberText}" SortMemberPath="InvoiceNumber" ClipboardContentBinding="{Binding InvoiceNumber}" Width="130">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsInvoiceNumberUncertain}" Value="True">
+                                    <Setter Property="FontWeight" Value="Bold"/>
+                                    <Setter Property="ToolTip" Value="Die Rechnungsnummer steht so nicht im Dokument. Bitte im Anhang prüfen."/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
                 <DataGridTextColumn Header="Regel" Binding="{Binding MatchedRule}" Width="120"/>
                 <DataGridTextColumn Header="Exportiert" Binding="{Binding ExportedDate, StringFormat='{}{0:dd.MM.yyyy HH:mm}'}" Width="140"/>
                 <DataGridTextColumn Header="Dublette" Binding="{Binding CopiesText}" Width="120"/>
