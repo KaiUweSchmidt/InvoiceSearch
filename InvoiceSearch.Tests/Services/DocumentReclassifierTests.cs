@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.Text;
 using InvoiceSearch.Data;
 using InvoiceSearch.Models;
 using InvoiceSearch.Services;
@@ -54,15 +55,17 @@ public class DocumentReclassifierTests : IDisposable
         _connection.Dispose();
     }
 
-    private InvoiceSearchResult Store(string text, bool classifiedManually = false, string folder = "INBOX")
+    private InvoiceSearchResult Store(
+        string text, bool classifiedManually = false, string folder = "INBOX", byte[]? data = null, string name = "rechnung.pdf")
     {
         var document = new CachedDocument
         {
             AccountId = 1,
             Folder = folder,
             Uid = 5,
-            AttachmentName = "rechnung.pdf",
+            AttachmentName = name,
             DocumentText = text,
+            AttachmentData = data ?? [],
             From = "Stadtwerke <info@example.com>",
             Subject = "Ihre Rechnung",
             ReceivedDate = new DateTime(2026, 1, 20),
@@ -119,6 +122,48 @@ public class DocumentReclassifierTests : IDisposable
         Assert.Equal("Beispiel Bürobedarf AG", stored.InvoiceIssuer);
         Assert.Equal(EInvoiceReader.MatchedRuleName, stored.MatchedRule);
         Assert.Equal("2026-4711", stored.InvoiceNumber);
+    }
+
+    [Fact]
+    public async Task WhenCachedPdfEmbedsFacturXThenReclassificationReadsXmlFromStoredAttachment()
+    {
+        var pdf = EmbeddedFilePdf.Create("Rechnung 2026-4711", "factur-x.xml", Encoding.UTF8.GetBytes(EInvoiceReaderTests.CiiInvoice));
+        var document = Store("Rechnung 2026-4711", data: pdf);
+        var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));
+
+        var result = await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Equal(DocumentReclassifier.Outcome.Updated, result.Outcome);
+        var stored = Stored();
+        Assert.True(stored.IsInvoice);
+        Assert.Equal(1234.49m, stored.InvoiceAmount);
+        Assert.Equal("2026-4711", stored.InvoiceNumber);
+        Assert.Equal(EInvoiceReader.MatchedRuleName, stored.MatchedRule);
+    }
+
+    [Fact]
+    public async Task WhenCachedPdfWithoutTextEmbedsEInvoiceThenItIsReclassifiedInsteadOfNoText()
+    {
+        var pdf = EmbeddedFilePdf.Create("", "xrechnung.xml", Encoding.UTF8.GetBytes(EInvoiceReaderTests.UblInvoice));
+        var document = Store("", data: pdf);
+        var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));
+
+        var result = await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Equal(DocumentReclassifier.Outcome.Updated, result.Outcome);
+        Assert.Equal(399.80m, Stored().InvoiceAmount);
+    }
+
+    [Fact]
+    public async Task WhenCachedNonPdfHasPdfBytesThenEmbeddedFilesAreIgnored()
+    {
+        var pdf = EmbeddedFilePdf.Create("", "factur-x.xml", Encoding.UTF8.GetBytes(EInvoiceReaderTests.UblInvoice));
+        var document = Store("Rechnung", data: pdf, name: "rechnung.txt");
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(false, null, null, null));
+
+        await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Null(Assert.Single(classifier.Inputs).EmbeddedEInvoice);
     }
 
     [Fact]

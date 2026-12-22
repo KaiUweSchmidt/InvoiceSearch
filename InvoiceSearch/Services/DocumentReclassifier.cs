@@ -4,7 +4,8 @@ using InvoiceSearch.Models;
 namespace InvoiceSearch.Services;
 
 /// <summary>
-/// Classifies an already cached document again from its stored text, without contacting the mail server.
+/// Classifies an already cached document again from its stored text (and, for PDFs, the XML of a
+/// ZUGFeRD/Factur-X invoice in the stored attachment), without contacting the mail server.
 /// </summary>
 public sealed class DocumentReclassifier(IInvoiceClassifier classifier, DocumentCacheRepository cache)
 {
@@ -40,12 +41,13 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
             return new Result(Outcome.SkippedManual);
 
         var documentText = cache.GetDocumentText(document.AccountId, document.Folder, document.Uid, document.AttachmentName);
-        if (string.IsNullOrWhiteSpace(documentText))
+        var embeddedEInvoice = ReadEmbeddedEInvoice(document);
+        if (string.IsNullOrWhiteSpace(documentText) && embeddedEInvoice is null)
             return new Result(Outcome.NoText);
 
         var analysis = await MailProcessor.ClassifyAsync(
             classifier,
-            new ClassificationInput(documentText, document.From, document.Subject, document.AttachmentName),
+            new ClassificationInput(documentText ?? string.Empty, document.From, document.Subject, document.AttachmentName, embeddedEInvoice),
             rules, cancellationToken);
 
         if (analysis is null)
@@ -68,5 +70,18 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
             InvoiceNumber = analysis.InvoiceNumber,
             MatchedRule = analysis.MatchedRule
         });
+    }
+
+    /// <summary>
+    /// The cached text of a PDF is only its visible text, so the XML of a ZUGFeRD/Factur-X invoice is read again
+    /// from the stored attachment; no schema change is needed.
+    /// </summary>
+    private string? ReadEmbeddedEInvoice(InvoiceSearchResult document)
+    {
+        if (!AttachmentTextExtractor.IsPdf(document.AttachmentName))
+            return null;
+
+        var data = cache.GetAttachmentData(document.AccountId, document.Folder, document.Uid, document.AttachmentName);
+        return data is { Length: > 0 } ? PdfTextExtractor.ExtractEmbeddedEInvoice(data) : null;
     }
 }

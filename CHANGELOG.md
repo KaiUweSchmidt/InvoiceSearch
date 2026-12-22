@@ -7,6 +7,7 @@ Alle nennenswerten Änderungen für Anwender. Neueste Version oben.
 ### Neu
 - **E-Rechnungen (XRechnung) werden direkt gelesen:** XML-Anhänge in UBL- oder CII-Syntax erkennt die App als Rechnung und übernimmt Zahlbetrag, Rechnungsdatum und Aussteller aus den Feldern, ohne das KI-Modell zu fragen, also auch ohne laufendes Ollama. Die Spalte „Regel“ zeigt dann „E-Rechnung“; Gutschriften erscheinen ebenfalls, damit sie dem Steuerberater vorliegen, und sind dort mit „E-Rechnung (Gutschrift)“ gekennzeichnet. Ausschlussregeln greifen weiter, und *Neu klassifizieren* erkennt auch bereits gespeicherte E-Rechnungen.
 - **Rechnungsnummer in der Übersicht:** Eine neue, sortierbare Spalte „Rechnungsnummer“ zeigt die Nummer jeder Rechnung. E-Rechnungen liefern sie direkt aus dem XML, bei PDFs ermittelt sie das KI-Modell, sofern es eine findet. Für bereits gespeicherte Dokumente füllt *Neu klassifizieren* die Nummer nach; die vorhandene Datenbank wird beim ersten Start ohne Datenverlust erweitert.
+- **ZUGFeRD und Factur-X:** Steckt in einem PDF das XML einer E-Rechnung (`factur-x.xml`, `zugferd-invoice.xml`, `xrechnung.xml`), übernimmt die App Betrag, Datum, Aussteller und Rechnungsnummer daraus, ohne KI-Modell, auch bei PDFs ohne Textebene. *Neu klassifizieren* erkennt so auch bereits gespeicherte ZUGFeRD-Rechnungen. PDFs ohne eingebettetes XML prüft wie bisher das Modell.
 
 ## 1.2.0 (2026-12-16)
 

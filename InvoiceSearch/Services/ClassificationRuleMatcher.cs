@@ -4,13 +4,15 @@ using InvoiceSearch.Models;
 namespace InvoiceSearch.Services;
 
 /// <summary>
-/// The texts of a document that classification rules are matched against.
+/// The texts of a document that classification rules are matched against. <see cref="EmbeddedEInvoice"/> is the
+/// invoice XML embedded in a ZUGFeRD/Factur-X PDF; rules do not see it, only the e-invoice reader does.
 /// </summary>
 public sealed record ClassificationInput(
     string DocumentText,
     string? From = null,
     string? Subject = null,
-    string? AttachmentName = null);
+    string? AttachmentName = null,
+    string? EmbeddedEInvoice = null);
 
 /// <summary>
 /// Applies user-defined classification rules deterministically.

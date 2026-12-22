@@ -30,14 +30,14 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 - Umfangreiche Ausschlussliste (Gehaltsabrechnungen, Versicherungsbescheide, Angebote, Kontoauszüge u. v. m.)
 - Benutzerdefinierte Klassifikationsregeln zur Feinsteuerung der Erkennung (siehe [Klassifikationsregeln](#klassifikationsregeln))
 
-### E-Rechnungen (XRechnung)
+### E-Rechnungen (XRechnung, ZUGFeRD, Factur-X)
 - XML-Anhänge im Format einer E-Rechnung nach EN 16931 werden ohne KI-Modell gelesen, in beiden Syntaxen: UBL (`Invoice`) und CII (`CrossIndustryInvoice`), erkannt am Namensraum des Wurzelelements
+- Ebenso das in ein PDF eingebettete XML einer ZUGFeRD- oder Factur-X-Rechnung: Die App sucht im PDF nach einer eingebetteten Datei `factur-x.xml`, `zugferd-invoice.xml` oder `xrechnung.xml` (Groß-/Kleinschreibung egal) und liest sie wie einen XML-Anhang; auch ein PDF ohne Textebene wird so erkannt. Als Dokumenttext bleibt der sichtbare PDF-Text gespeichert, Klassifikationsregeln prüfen weiter ihn. Fehlt das XML oder ist es keine lesbare E-Rechnung, prüft wie bisher das Modell den PDF-Text
 - Übernommen werden Zahlbetrag (fehlt er, der Bruttobetrag), Rechnungsdatum, Verkäufer als Aussteller und die Rechnungsnummer (UBL `cbc:ID`, CII `ExchangedDocument/ID`). Die Spalte *Regel* zeigt „E-Rechnung“
 - Gutschriften (UBL `CreditNote` oder Rechnungsart 381) erscheinen ebenfalls in der Übersicht und im Export, damit sie dem Steuerberater vorliegen. Erkennbar sind sie an „E-Rechnung (Gutschrift)“ in der Spalte *Regel*; der Betrag steht wie im Beleg, ohne Minuszeichen
 - Klassifikationsregeln gelten weiter: Ausschließen lehnt auch eine E-Rechnung ab, bei Einschließen steht der Regelname in der Spalte *Regel*
-- Ollama wird für E-Rechnungen nicht gebraucht; das gilt auch für *Neu klassifizieren*, das bereits gespeicherte E-Rechnungen so nachträglich erkennt
-- Das XML wird sicher gelesen (keine DTD, keine externen Verweise, höchstens 20 Mio. Zeichen). Anderes oder defektes XML geht wie bisher als Text an das Modell
-- Nicht unterstützt: in PDFs eingebettetes XML (ZUGFeRD/Factur-X); diese PDFs prüft weiter das Modell anhand ihres Textes
+- Ollama wird für E-Rechnungen nicht gebraucht; das gilt auch für *Neu klassifizieren*, das bereits gespeicherte E-Rechnungen so nachträglich erkennt. Bei ZUGFeRD-PDFs liest es das XML aus dem gespeicherten Anhang
+- Das XML wird sicher gelesen (keine DTD, keine externen Verweise, höchstens 20 Mio. Zeichen bzw. bei eingebetteten Dateien 20 MB). Anderes oder defektes XML geht wie bisher als Text an das Modell
 
 ### Klassifikationsregeln
 Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Aktion an. Sie werden fest vor dem KI-Modell angewendet, das Ergebnis hängt also nicht vom Modell ab:
@@ -200,7 +200,7 @@ InvoiceSearch/
 │   ├── OutlookProfiles.cs         # Outlook-Profile aus der Registry
 │   ├── OutlookSearchService.cs    # Suche in einem Outlook-Ordner
 │   ├── OutlookSession.cs          # COM-Zugriff auf Outlook (nur lesend)
-│   ├── PdfTextExtractor.cs        # PDF-Textextraktion (PdfPig)
+│   ├── PdfTextExtractor.cs        # PDF-Text und eingebettetes ZUGFeRD-XML (PdfPig)
 │   └── WindowPlacementService.cs  # Fensterposition speichern/laden
 ├── AccountDialog.xaml/.cs         # Dialog: Konto anlegen/bearbeiten
 ├── AccountsWindow.xaml/.cs        # Fenster: Kontoverwaltung

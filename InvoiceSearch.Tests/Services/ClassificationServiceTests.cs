@@ -362,6 +362,56 @@ public class ClassificationServiceTests
     }
 
     [Fact]
+    public async Task WhenPdfEmbedsEInvoiceThenFieldsComeFromXmlWithoutOllama()
+    {
+        var (service, handler) = Create(NonInvoiceJson);
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Sichtbare Rechnung", EmbeddedEInvoice: EInvoiceReaderTests.CiiInvoice), []);
+
+        Assert.Equal(0, handler.CallCount);
+        Assert.Equal(new InvoiceAnalysis(true, 1234.49m, "2026-12-05", "Beispiel Bürobedarf AG", "2026-4711") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
+    }
+
+    [Fact]
+    public async Task WhenPdfWithoutTextEmbedsEInvoiceThenFieldsComeFromXml()
+    {
+        var (service, handler) = Create(NonInvoiceJson);
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput("", EmbeddedEInvoice: EInvoiceReaderTests.UblInvoice), []);
+
+        Assert.Equal(0, handler.CallCount);
+        Assert.Equal(399.80m, result?.Amount);
+    }
+
+    [Fact]
+    public async Task WhenExcludeRuleMatchesVisibleTextOfZugferdPdfThenItIsNoInvoice()
+    {
+        var (service, handler) = Create(InvoiceJson);
+        var rules = new[] { Rule("Newsletter", "newsletter", ClassificationRuleMatcher.ExcludeAction) };
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Newsletter Dezember", EmbeddedEInvoice: EInvoiceReaderTests.CiiInvoice), rules);
+
+        Assert.Equal(0, handler.CallCount);
+        Assert.False(result!.IsInvoice);
+        Assert.Equal("Newsletter", result.MatchedRule);
+    }
+
+    [Fact]
+    public async Task WhenEmbeddedXmlIsNoEInvoiceThenModelDecidesOnVisibleText()
+    {
+        var (service, handler) = Create(InvoiceJson);
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Stadtwerke Rechnung", EmbeddedEInvoice: "<order xmlns=\"urn:example:order\"/>"), []);
+
+        Assert.Equal(1, handler.CallCount);
+        Assert.Contains("Stadtwerke Rechnung", handler.LastPrompt);
+        Assert.Equal(new InvoiceAnalysis(true, 99.9m, "2024-05-02", "Stadtwerke"), result);
+    }
+
+    [Fact]
     public async Task WhenModelAnswerIsJsonNullThenResultIsNull()
     {
         var (service, _) = Create("null");

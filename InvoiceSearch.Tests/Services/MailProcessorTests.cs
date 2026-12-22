@@ -304,4 +304,59 @@ public class MailProcessorTests
         Assert.Equal("RE-2026-0815", document.InvoiceNumber);
         Assert.Equal(0, processor.UncheckedAttachments);
     }
+
+    [Fact]
+    public async Task WhenPdfEmbedsFacturXThenItIsCachedAsInvoiceWithoutOllama()
+    {
+        var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));
+        var processor = new MailProcessor(classifier, rules: null);
+        var pdf = EmbeddedFilePdf.Create("Rechnung 2026-4711", "factur-x.xml", Encoding.UTF8.GetBytes(EInvoiceReaderTests.CiiInvoice));
+
+        var document = Assert.Single(await CollectAsync(processor, [Mail(1, Binary("rechnung.pdf", pdf))]));
+
+        Assert.True(document.IsInvoice);
+        Assert.Equal(1234.49m, document.InvoiceAmount);
+        Assert.Equal("2026-12-05", document.InvoiceDate);
+        Assert.Equal("Beispiel Bürobedarf AG", document.InvoiceIssuer);
+        Assert.Equal("2026-4711", document.InvoiceNumber);
+        Assert.Equal(EInvoiceReader.MatchedRuleName, document.MatchedRule);
+        Assert.Contains("Rechnung 2026-4711", document.DocumentText);
+        Assert.Equal(pdf, document.AttachmentData);
+    }
+
+    [Fact]
+    public async Task WhenPdfWithoutTextEmbedsEInvoiceThenItIsClassifiedNotCountedAsScan()
+    {
+        var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));
+        var processor = new MailProcessor(classifier, rules: null);
+        var pdf = EmbeddedFilePdf.Create("", "zugferd-invoice.xml", Encoding.UTF8.GetBytes(EInvoiceReaderTests.UblInvoice));
+
+        var document = Assert.Single(await CollectAsync(processor, [Mail(1, Binary("scan.pdf", pdf))]));
+
+        Assert.True(document.IsInvoice);
+        Assert.Equal(399.80m, document.InvoiceAmount);
+        Assert.Equal(0, processor.PdfsWithoutText);
+    }
+
+    [Fact]
+    public async Task WhenPdfHasNoEmbeddedEInvoiceThenClassifierGetsNone()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+
+        await CollectAsync(processor, [Mail(1, Binary("rechnung.pdf", CreatePdf("Rechnung 2026-17")))]);
+
+        Assert.Null(Assert.Single(classifier.Inputs).EmbeddedEInvoice);
+    }
+
+    [Fact]
+    public async Task WhenXmlAttachmentIsNamedFacturXThenItIsNotTreatedAsEmbedded()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+
+        await CollectAsync(processor, [Mail(1, Text("factur-x.xml", "Rechnung"))]);
+
+        Assert.Null(Assert.Single(classifier.Inputs).EmbeddedEInvoice);
+    }
 }
