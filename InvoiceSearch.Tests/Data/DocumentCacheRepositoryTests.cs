@@ -454,7 +454,8 @@ public class DocumentCacheRepositoryTests : IDisposable
     public void WhenDocumentIsChangedInOneFolderThenOtherFolderStaysUntouched()
     {
         _repo.SaveCachedDocument(CreateDoc() with { Folder = "INBOX" });
-        _repo.SaveCachedDocument(CreateDoc() with { Folder = "Archiv" });
+        // Different content, otherwise the exclusion would apply to both copies.
+        _repo.SaveCachedDocument(CreateDoc() with { Folder = "Archiv", AttachmentData = [0x01] });
 
         _repo.SetExcluded(1, "Archiv", 1, "invoice.pdf", true);
 
@@ -653,5 +654,258 @@ public class DocumentCacheRepositoryTests : IDisposable
         var moved = Assert.Single(_repo.GetAllCachedResults());
         Assert.Equal("Archiv", moved.Folder);
         Assert.Equal("RE-1", moved.InvoiceNumber);
+    }
+
+    private void AddSecondAccount()
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO EmailAccounts (Id, DisplayName, EmailAddress, ImapServer, Username, EncryptedPassword)
+            VALUES (2, 'Zweites', 'zwei@example.com', 'imap.example.com', 'user2', X'01')
+            """;
+        cmd.ExecuteNonQuery();
+    }
+
+    private CachedDocument SaveCopyInSecondAccount(DateTime? receivedDate = null)
+    {
+        AddSecondAccount();
+        var copy = CreateDoc(uid: 50, attachmentName: "kopie.pdf") with
+        {
+            AccountId = 2,
+            ReceivedDate = receivedDate ?? new DateTime(2024, 6, 16, 10, 0, 0, DateTimeKind.Utc)
+        };
+        _repo.SaveCachedDocument(copy);
+        return copy;
+    }
+
+    [Fact]
+    public void WhenSameContentIsInTwoAccountsThenLaterReceivedCopyIsDuplicate()
+    {
+        _repo.SaveCachedDocument(CreateDoc());
+        SaveCopyInSecondAccount();
+        _repo.SaveCachedDocument(CreateDoc(uid: 2) with { AttachmentData = [0x01] });
+
+        var results = _repo.GetAllCachedResults();
+
+        var original = results.Single(r => r.AccountId == 1 && r.Uid == 1);
+        var copy = results.Single(r => r.AccountId == 2);
+        var other = results.Single(r => r.Uid == 2);
+        Assert.Equal(CachedDocument.ComputeContentHash([0xFF, 0xD8]), original.ContentHash);
+        Assert.Equal(original.ContentHash, copy.ContentHash);
+        Assert.Equal(2, original.CopyCount);
+        Assert.False(original.IsDuplicate);
+        Assert.True(copy.IsDuplicate);
+        Assert.Equal(1, other.CopyCount);
+        Assert.False(other.IsDuplicate);
+        Assert.Equal(string.Empty, other.CopiesText);
+    }
+
+    [Fact]
+    public void WhenDocumentsHaveNoContentThenTheyAreNoDuplicates()
+    {
+        _repo.SaveCachedDocument(CreateDoc(uid: 1) with { AttachmentData = [] });
+        _repo.SaveCachedDocument(CreateDoc(uid: 2) with { AttachmentData = [] });
+        _repo.SetExcluded(1, "INBOX", 1, "invoice.pdf", true);
+
+        var results = _repo.GetAllCachedResults();
+
+        Assert.All(results, r => Assert.Null(r.ContentHash));
+        Assert.All(results, r => Assert.Equal(1, r.CopyCount));
+        Assert.False(results.Single(r => r.Uid == 2).IsExcluded);
+    }
+
+    [Fact]
+    public void WhenCopyIsExcludedThenAllCopiesAreExcludedAndIncludedAgain()
+    {
+        _repo.SaveCachedDocument(CreateDoc());
+        SaveCopyInSecondAccount();
+
+        _repo.SetExcluded(2, "INBOX", 50, "kopie.pdf", true);
+        Assert.All(_repo.GetAllCachedResults(), r => Assert.True(r.IsExcluded));
+
+        _repo.SetExcluded(1, "INBOX", 1, "invoice.pdf", false);
+        Assert.All(_repo.GetAllCachedResults(), r => Assert.False(r.IsExcluded));
+    }
+
+    [Fact]
+    public void WhenCopyIsClassifiedManuallyThenAllCopiesAreClassifiedManually()
+    {
+        _repo.SaveCachedDocument(CreateDoc());
+        SaveCopyInSecondAccount();
+
+        _repo.SetClassifiedManually(1, "INBOX", 1, "invoice.pdf", isInvoice: false);
+
+        Assert.All(_repo.GetAllCachedResults(), r =>
+        {
+            Assert.False(r.IsInvoice);
+            Assert.True(r.ClassifiedManually);
+        });
+    }
+
+    [Fact]
+    public void WhenCopyIsExportedThenOpenCopiesGetTheDateAndEarlierExportsKeepTheirs()
+    {
+        _repo.SaveCachedDocument(CreateDoc());
+        SaveCopyInSecondAccount();
+        _repo.SaveCachedDocument(CreateDoc(uid: 3) with { ExportedDate = new DateTime(2024, 1, 1, 0, 0, 0) });
+        var exportTime = new DateTime(2024, 7, 1, 12, 0, 0);
+
+        _repo.SetExportedDate(1, "INBOX", 1, "invoice.pdf", exportTime);
+
+        var results = _repo.GetAllCachedResults();
+        Assert.Equal(exportTime, results.Single(r => r.AccountId == 2).ExportedDate);
+        Assert.Equal(new DateTime(2024, 1, 1, 0, 0, 0), results.Single(r => r.Uid == 3).ExportedDate);
+    }
+
+    [Fact]
+    public void WhenNewCopyOfDecidedContentIsSavedThenItTakesOverTheDecisions()
+    {
+        var exportTime = new DateTime(2024, 7, 1, 12, 0, 0);
+        _repo.SaveCachedDocument(CreateDoc());
+        _repo.SetExcluded(1, "INBOX", 1, "invoice.pdf", true);
+        _repo.SetClassifiedManually(1, "INBOX", 1, "invoice.pdf", isInvoice: false);
+        _repo.SetExportedDate(1, "INBOX", 1, "invoice.pdf", exportTime);
+
+        SaveCopyInSecondAccount();
+
+        var copy = _repo.GetAllCachedResults().Single(r => r.AccountId == 2);
+        Assert.True(copy.IsExcluded);
+        Assert.False(copy.IsInvoice);
+        Assert.True(copy.ClassifiedManually);
+        Assert.Equal(exportTime, copy.ExportedDate);
+    }
+
+    [Fact]
+    public void WhenTableLacksContentHashThenHashesAreFilledInAndAllDataIsKept()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var cmd = connection.CreateCommand())
+        {
+            // Schema with invoice number, before duplicates across accounts were recognized.
+            cmd.CommandText = """
+                CREATE TABLE EmailAccounts (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    DisplayName TEXT NOT NULL,
+                    EmailAddress TEXT NOT NULL,
+                    ImapServer TEXT NOT NULL,
+                    ImapPort INTEGER NOT NULL DEFAULT 993,
+                    UseSsl INTEGER NOT NULL DEFAULT 1,
+                    Username TEXT NOT NULL,
+                    EncryptedPassword BLOB NOT NULL
+                );
+                INSERT INTO EmailAccounts (Id, DisplayName, EmailAddress, ImapServer, Username, EncryptedPassword)
+                VALUES (1, 'A', 'a@example.com', 'imap.example.com', 'a', X'01'),
+                       (2, 'B', 'b@example.com', 'imap.example.com', 'b', X'01');
+                CREATE TABLE CachedDocuments (
+                    AccountId INTEGER NOT NULL,
+                    Folder TEXT NOT NULL DEFAULT 'INBOX',
+                    Uid INTEGER NOT NULL,
+                    AttachmentName TEXT NOT NULL,
+                    DocumentText TEXT NOT NULL,
+                    AttachmentData BLOB NOT NULL DEFAULT X'',
+                    "From" TEXT NOT NULL DEFAULT '',
+                    ReceivedDate TEXT NOT NULL DEFAULT '',
+                    Subject TEXT NOT NULL DEFAULT '',
+                    InvoiceAmount REAL,
+                    InvoiceDate TEXT,
+                    InvoiceIssuer TEXT,
+                    IsExcluded INTEGER NOT NULL DEFAULT 0,
+                    ExportedDate TEXT,
+                    MatchedRule TEXT,
+                    IsInvoice INTEGER NOT NULL DEFAULT 1,
+                    ClassifiedManually INTEGER NOT NULL DEFAULT 0,
+                    InvoiceNumber TEXT,
+                    PRIMARY KEY (AccountId, Folder, Uid, AttachmentName),
+                    FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
+                );
+                INSERT INTO CachedDocuments
+                    (AccountId, Folder, Uid, AttachmentName, DocumentText, AttachmentData, "From", ReceivedDate, Subject,
+                     InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule, IsInvoice, ClassifiedManually,
+                     InvoiceNumber)
+                VALUES (1, 'INBOX', 7, 'a.pdf', 'Text A', X'0102', 'x@example.com', '2025-03-01T10:00:00.0000000Z',
+                        'Rechnung', 42.5, '2025-02-28', 'Alt GmbH', 0, '2025-03-02T09:00:00.0000000Z', 'Regel', 1, 1, 'RE-7'),
+                       (2, 'Archiv', 9, 'b.pdf', 'Text B', X'0102', 'x@example.com', '2025-03-03T10:00:00.0000000Z',
+                        'Rechnung', 42.5, '2025-02-28', 'Alt GmbH', 1, NULL, NULL, 1, 0, 'RE-7'),
+                       (2, 'INBOX', 10, 'leer.pdf', 'Ohne Inhalt', X'', '', '2025-03-04T10:00:00.0000000Z',
+                        '', NULL, NULL, NULL, 0, NULL, NULL, 1, 0, NULL);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using var repo = new DocumentCacheRepository(connection);
+        var results = repo.GetAllCachedResults();
+
+        Assert.Equal(3, results.Count);
+        var a = results.Single(r => r.AccountId == 1);
+        var b = results.Single(r => r.Uid == 9);
+        var empty = results.Single(r => r.Uid == 10);
+        Assert.Equal(CachedDocument.ComputeContentHash([0x01, 0x02]), a.ContentHash);
+        Assert.Equal(a.ContentHash, b.ContentHash);
+        Assert.Null(empty.ContentHash);
+        Assert.False(a.IsDuplicate);
+        Assert.True(b.IsDuplicate);
+
+        // Decisions of older versions stay as they were; they are not merged by the migration.
+        Assert.False(a.IsExcluded);
+        Assert.NotNull(a.ExportedDate);
+        Assert.True(a.ClassifiedManually);
+        Assert.Equal("RE-7", a.InvoiceNumber);
+        Assert.Equal("Regel", a.MatchedRule);
+        Assert.True(b.IsExcluded);
+        Assert.Null(b.ExportedDate);
+        Assert.Equal("Archiv", b.Folder);
+        Assert.Equal([0x01, 0x02], repo.GetAttachmentData(2, "Archiv", 9, "b.pdf"));
+        Assert.Equal("Ohne Inhalt", repo.GetDocumentText(2, "INBOX", 10, "leer.pdf"));
+
+        using var again = new DocumentCacheRepository(connection);
+        Assert.Equal(results, again.GetAllCachedResults());
+    }
+
+    [Fact]
+    public void WhenTableHasKeyWithoutFolderThenContentHashIsFilledInAfterRebuild()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = """
+                CREATE TABLE EmailAccounts (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    DisplayName TEXT NOT NULL,
+                    EmailAddress TEXT NOT NULL,
+                    ImapServer TEXT NOT NULL,
+                    ImapPort INTEGER NOT NULL DEFAULT 993,
+                    UseSsl INTEGER NOT NULL DEFAULT 1,
+                    Username TEXT NOT NULL,
+                    EncryptedPassword BLOB NOT NULL
+                );
+                INSERT INTO EmailAccounts (Id, DisplayName, EmailAddress, ImapServer, Username, EncryptedPassword)
+                VALUES (1, 'A', 'a@example.com', 'imap.example.com', 'a', X'01');
+                CREATE TABLE CachedDocuments (
+                    AccountId INTEGER NOT NULL,
+                    Uid INTEGER NOT NULL,
+                    AttachmentName TEXT NOT NULL,
+                    DocumentText TEXT NOT NULL,
+                    AttachmentData BLOB NOT NULL DEFAULT X'',
+                    "From" TEXT NOT NULL DEFAULT '',
+                    ReceivedDate TEXT NOT NULL DEFAULT '',
+                    Subject TEXT NOT NULL DEFAULT '',
+                    InvoiceAmount REAL,
+                    InvoiceDate TEXT,
+                    InvoiceIssuer TEXT,
+                    IsExcluded INTEGER NOT NULL DEFAULT 0,
+                    ExportedDate TEXT,
+                    PRIMARY KEY (AccountId, Uid, AttachmentName)
+                );
+                INSERT INTO CachedDocuments (AccountId, Uid, AttachmentName, DocumentText, AttachmentData)
+                VALUES (1, 7, 'alt.pdf', 'Alter Text', X'0102');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using var repo = new DocumentCacheRepository(connection);
+
+        Assert.Equal(CachedDocument.ComputeContentHash([0x01, 0x02]), Assert.Single(repo.GetAllCachedResults()).ContentHash);
     }
 }

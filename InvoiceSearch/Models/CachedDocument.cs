@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 namespace InvoiceSearch.Models;
 
 /// <summary>
@@ -45,6 +47,17 @@ public sealed record CachedDocument
         MatchedRule = MatchedRule,
         IsInvoice = IsInvoice,
         ClassifiedManually = ClassifiedManually,
-        DocumentText = DocumentText
+        DocumentText = DocumentText,
+        ContentHash = ComputeContentHash(AttachmentData)
     };
+
+    /// <summary>
+    /// Computes the hash that identifies the same attachment content across accounts, folders and emails.
+    /// Empty content has no hash, because documents without cached data cannot be told apart.
+    /// </summary>
+    public static string? ComputeContentHash(byte[] data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        return data.Length == 0 ? null : Convert.ToHexStringLower(SHA256.HashData(data));
+    }
 }
