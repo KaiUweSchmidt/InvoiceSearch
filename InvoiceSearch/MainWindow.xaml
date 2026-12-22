@@ -74,13 +74,26 @@
                 <DataGridTextColumn Header="Eingangsdatum" Binding="{Binding ReceivedDate, StringFormat='{}{0:dd.MM.yyyy HH:mm}'}" Width="140"/>
                 <DataGridTextColumn Header="Betreff" Binding="{Binding Subject}" Width="*"/>
                 <DataGridTextColumn Header="Anhang" Binding="{Binding AttachmentName}" Width="160"/>
-                <DataGridTextColumn Header="Rechnungsbetrag" Binding="{Binding InvoiceAmount, StringFormat='{}{0:N2} €'}" Width="130">
-                    <DataGridTextColumn.ElementStyle>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="HorizontalAlignment" Value="Right"/>
-                        </Style>
-                    </DataGridTextColumn.ElementStyle>
-                </DataGridTextColumn>
+                <DataGridTemplateColumn Header="Rechnungsbetrag" SortMemberPath="InvoiceAmount" Width="130"
+                                        ClipboardContentBinding="{Binding InvoiceAmount, StringFormat='{}{0:N2} €'}">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock HorizontalAlignment="Right">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsAmountUncertain}" Value="True">
+                                                <Setter Property="FontWeight" Value="Bold"/>
+                                                <Setter Property="ToolTip" Value="Der Betrag steht so nicht im Dokument. Bitte im Anhang prüfen."/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                                <Run Text="{Binding InvoiceAmount, StringFormat='{}{0:N2} €', Mode=OneWay}"/><Run Text="{Binding AmountWarning, Mode=OneWay}"/>
+                            </TextBlock>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTextColumn Header="Rechnungsdatum" Binding="{Binding InvoiceDateText}" SortMemberPath="InvoiceDate" Width="120">
                     <DataGridTextColumn.ElementStyle>
                         <Style TargetType="TextBlock">
