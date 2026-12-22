@@ -442,6 +442,25 @@ public class MailProcessorTests
     }
 
     [Fact]
+    public async Task WhenPdfHasXrefStreamBombThenItIsCachedUncheckedAndProcessingContinues()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+        var bomb = EmbeddedFilePdf.CreateWithXrefStream(
+            "Rechnung A", "anhang.xml", "Anhang"u8.ToArray(),
+            deflatedXref: EmbeddedFilePdf.DeflatedZeros(PdfTextExtractor.MaxDecodedBytes + 1024 * 1024));
+
+        var documents = await CollectAsync(processor, [Mail(1, Binary("bombe.pdf", bomb)), Mail(2, Text("b.txt", "Rechnung B"))]);
+
+        Assert.Equal(2, documents.Count);
+        Assert.False(documents[0].IsInvoice);
+        Assert.Equal(bomb, documents[0].AttachmentData);
+        Assert.True(documents[1].IsInvoice);
+        Assert.Equal(1, processor.UncheckedAttachments);
+        Assert.Single(classifier.Inputs);
+    }
+
+    [Fact]
     public async Task WhenXmlAttachmentIsNamedFacturXThenItIsNotTreatedAsEmbedded()
     {
         var classifier = ClassifierByText();

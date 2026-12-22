@@ -181,6 +181,54 @@ public class PdfTextExtractorTests
     }
 
     [Fact]
+    public void WhenPdfUsesXrefStreamThenTextAndEInvoiceAreRead()
+    {
+        var pdf = EmbeddedFilePdf.CreateWithXrefStream("Rechnung 2026-4711", "factur-x.xml", CiiBytes);
+
+        Assert.Contains("Rechnung 2026-4711", PdfTextExtractor.ExtractText(pdf));
+        Assert.Equal(EInvoiceReaderTests.CiiInvoice, PdfTextExtractor.ExtractEmbeddedEInvoice(pdf));
+    }
+
+    [Theory]
+    [InlineData("/XRef")]
+    [InlineData("/XR#65f")]
+    public void WhenXrefStreamInflatesBeyondLimitThenExtractionThrowsInsteadOfFillingMemory(string type)
+    {
+        // PdfPig decodes xref streams with its own filters; "#65" is an escaped "e" that PdfPig reads as /XRef.
+        var pdf = EmbeddedFilePdf.CreateWithXrefStream("Rechnung", "factur-x.xml", CiiBytes, type, s_zipBomb.Value);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        var ex = Assert.ThrowsAny<Exception>(() => PdfTextExtractor.ExtractText(pdf));
+
+        Assert.Contains("decode to more than", ex.Message);
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 64 * 1024 * 1024);
+    }
+
+    [Fact]
+    public void WhenXrefStreamIsBombThenNoEInvoiceIsReturned()
+    {
+        var pdf = EmbeddedFilePdf.CreateWithXrefStream("Rechnung", "factur-x.xml", CiiBytes, deflatedXref: s_zipBomb.Value);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        Assert.Null(PdfTextExtractor.ExtractEmbeddedEInvoice(pdf));
+
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 64 * 1024 * 1024);
+    }
+
+    [Fact]
+    public void WhenXrefStreamDeclaresTooManyEntriesThenExtractionThrowsWithoutAllocating()
+    {
+        // PdfPig would list two billion object numbers before reading the (small) stream.
+        var pdf = EmbeddedFilePdf.CreateWithXrefStream("Rechnung", "factur-x.xml", CiiBytes, size: "2000000000");
+        var before = GC.GetAllocatedBytesForCurrentThread();
+
+        var ex = Assert.ThrowsAny<Exception>(() => PdfTextExtractor.ExtractText(pdf));
+
+        Assert.Contains("declares more than", ex.Message);
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 64 * 1024 * 1024);
+    }
+
+    [Fact]
     public void WhenStoredAttachmentExceedsSizeLimitThenNoEInvoiceIsReadWithoutOpeningIt()
     {
         var pdf = EmbeddedFilePdf.Create("Rechnung", "factur-x.xml", CiiBytes);

@@ -15,7 +15,7 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 - Lässt sich ein Konto nicht durchsuchen (Anmeldung abgelehnt, Server oder Outlook nicht erreichbar), überspringt die Suche es, durchsucht die übrigen Konten und nennt am Ende Konto und Grund; die fehlenden E-Mails holt die nächste Suche nach
 - Einzelne defekte Anhänge (z. B. beschädigte PDF) oder unbrauchbare Antworten des Modells brechen die Suche nicht ab; die Statuszeile meldet am Ende, wie viele Anhänge nicht geprüft werden konnten
 - PDFs ohne Textebene (z. B. Scans) werden nicht klassifiziert, sondern gezählt und in der Statuszeile als „PDF(s) ohne Text übersprungen“ gemeldet; eine Texterkennung (OCR) gibt es nicht
-- **Größengrenzen:** Ein Anhang über **50 MB** (dekodiert) wird weder geöffnet noch gespeichert, sondern als nicht prüfbar mit Absender, Betreff und Namen im Cache abgelegt; die Statuszeile meldet ihn. Öffnen und Export gehen dann nicht, den Anhang findest du über die E-Mail. Die Streams eines PDFs (Seiteninhalt, Schriften, eingebettete Dateien) dürfen zusammen höchstens **256 MB** entpackt ergeben; ein präpariertes PDF, das aus wenigen KB Gigabytes entpackt („Zip-Bombe“), gilt so ebenfalls als nicht prüfbar. Gilt für IMAP und Outlook gleichermaßen
+- **Größengrenzen:** Ein Anhang über **50 MB** (dekodiert) wird weder geöffnet noch gespeichert, sondern als nicht prüfbar mit Absender, Betreff und Namen im Cache abgelegt; die Statuszeile meldet ihn. Öffnen und Export gehen dann nicht, den Anhang findest du über die E-Mail. Die Streams eines PDFs (Querverweis-Streams, Seiteninhalt, Schriften, eingebettete Dateien) dürfen zusammen höchstens **256 MB** entpackt ergeben; ein präpariertes PDF, das aus wenigen KB Gigabytes entpackt („Zip-Bombe“), gilt so ebenfalls als nicht prüfbar. Gilt für IMAP und Outlook gleichermaßen
 
 ### Outlook-Profil als Quelle
 - Ein vorhandenes Profil des klassischen Outlook (Outlook 2013 bis Microsoft 365) wird als **ein** Eintrag in der Kontenliste angelegt. Bei jeder Suche werden alle Konten und Datendateien des Profils durchsucht (Exchange/Microsoft 365, IMAP, POP3, PST); ein später in Outlook ergänztes Konto ist automatisch dabei. Öffentliche Exchange-Ordner bleiben außen vor
@@ -207,6 +207,7 @@ InvoiceSearch/
 │   ├── OutlookSession.cs          # COM-Zugriff auf Outlook (nur lesend)
 │   ├── LimitedFilterProvider.cs   # Begrenzt die Entpackgröße der PDF-Streams (Zip-Bombe)
 │   ├── PdfTextExtractor.cs        # PDF-Text und eingebettetes ZUGFeRD-XML (PdfPig)
+│   ├── XrefStreamGuard.cs         # Prüft Querverweis-Streams vor PdfPig (Zip-Bombe)
 │   └── WindowPlacementService.cs  # Fensterposition speichern/laden
 ├── AccountDialog.xaml/.cs         # Dialog: Konto anlegen/bearbeiten
 ├── AccountsWindow.xaml/.cs        # Fenster: Kontoverwaltung
