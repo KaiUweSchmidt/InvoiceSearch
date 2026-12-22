@@ -79,6 +79,17 @@ public class MailProcessorTests
     }
 
     [Fact]
+    public async Task WhenAttachmentIsClassifiedThenClassifierGetsReceiptOfTheEmail()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+
+        await CollectAsync(processor, [Mail(1, Text("rechnung.txt", "Rechnung Nr. 1"))]);
+
+        Assert.Equal(new DateTime(2026, 1, 20), Assert.Single(classifier.Inputs).ReceivedDate);
+    }
+
+    [Fact]
     public async Task WhenClassifierMarksAmountUncertainThenCachedDocumentKeepsTheMark()
     {
         var processor = new MailProcessor(new FakeClassifier(_ => s_invoice with { IsAmountUncertain = true }), rules: null);

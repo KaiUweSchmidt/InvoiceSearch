@@ -218,7 +218,7 @@ public sealed class MailProcessor
         }
 
         var analysis = await ClassifyAsync(
-            _classifier, new ClassificationInput(text, mail.From, mail.Subject, attachment.FileName, embeddedEInvoice),
+            _classifier, new ClassificationInput(text, mail.From, mail.Subject, attachment.FileName, embeddedEInvoice, mail.ReceivedDate),
             _rules, cancellationToken);
 
         if (analysis is null)
