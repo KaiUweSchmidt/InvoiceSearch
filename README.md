@@ -28,6 +28,7 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 ### KI-gestützte Rechnungserkennung
 - Lokale Klassifizierung über [Ollama](https://ollama.com/) mit dem Llama 3-Modell – keine Cloud-Anbindung nötig
 - Erkennung von Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller und Rechnungsnummer. Die Nummer übernimmt die App nur bereinigt (ohne Steuerzeichen, höchstens 64 Zeichen); unbrauchbare Antworten des Modells wie „unbekannt“ bleiben leer
+- **Textlänge für das Modell:** Ans Modell gehen höchstens **12.000 Zeichen** des Dokumenttexts, ausgerichtet am Kontextfenster von Llama 3 (8.192 Token, das die App bei Ollama ausdrücklich anfordert). Bei längeren Texten bleiben Anfang (9.000 Zeichen: Aussteller, Nummer, Datum) und Ende (3.000 Zeichen: Summenzeile) erhalten, der Mittelteil wird im Prompt als ausgelassen markiert. Gespeichert wird der volle Text; Klassifikationsregeln und die Prüfung von Betrag und Datum nutzen ihn ebenfalls vollständig
 - Umfangreiche Ausschlussliste (Gehaltsabrechnungen, Versicherungsbescheide, Angebote, Kontoauszüge u. v. m.)
 - Benutzerdefinierte Klassifikationsregeln zur Feinsteuerung der Erkennung (siehe [Klassifikationsregeln](#klassifikationsregeln))
 

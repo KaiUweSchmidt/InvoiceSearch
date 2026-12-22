@@ -13,12 +13,15 @@ public class ClassificationServiceTests
     {
         public int CallCount { get; private set; }
         public string? LastPrompt { get; private set; }
+        public int? LastContextLength { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             CallCount++;
             var body = await request.Content!.ReadAsStringAsync(cancellationToken);
-            LastPrompt = JsonDocument.Parse(body).RootElement.GetProperty("prompt").GetString();
+            var root = JsonDocument.Parse(body).RootElement;
+            LastPrompt = root.GetProperty("prompt").GetString();
+            LastContextLength = root.GetProperty("options").GetProperty("num_ctx").GetInt32();
 
             var response = JsonSerializer.Serialize(new { response = modelJson, done = true });
             return new HttpResponseMessage(HttpStatusCode.OK)
@@ -596,6 +599,100 @@ public class ClassificationServiceTests
         Assert.Contains("Ignore prices for later periods, recurring or future charges", handler.LastPrompt);
         Assert.Contains("an invoice over 0.00 has the amount 0", handler.LastPrompt);
         Assert.Contains("\"amount\" must be written in the document text", handler.LastPrompt);
+    }
+
+    private static string Lines(string prefix, int count)
+        => string.Concat(Enumerable.Range(1, count).Select(i => $"{prefix} Zeile {i:D5} Position Beispielartikel\n"));
+
+    [Fact]
+    public void WhenTextIsWithinLimitThenItIsUnchanged()
+    {
+        var text = new string('x', ClassificationService.MaxModelTextLength);
+
+        Assert.Same(text, ClassificationService.ShortenForModel(text));
+    }
+
+    [Fact]
+    public void WhenTextIsTooLongThenStartAndEndAreKeptAndOmissionIsMarked()
+    {
+        var text = "Beispiel GmbH Rechnung RE-2026-1\n" + Lines("Mitte", 5000) + "Gesamtbetrag 4.711,00 EUR\n";
+
+        var shortened = ClassificationService.ShortenForModel(text);
+
+        Assert.StartsWith("Beispiel GmbH Rechnung RE-2026-1\n", shortened);
+        Assert.EndsWith("Gesamtbetrag 4.711,00 EUR\n", shortened);
+        Assert.Contains("characters of the document omitted", shortened);
+        Assert.True(shortened.Length <= ClassificationService.MaxModelTextLength + 100);
+    }
+
+    [Fact]
+    public void WhenTextIsShortenedThenCutsAreAtLineBreaksAndOmittedCountIsCorrect()
+    {
+        var text = Lines("Posten", 5000);
+
+        var shortened = ClassificationService.ShortenForModel(text);
+
+        var marker = System.Text.RegularExpressions.Regex.Match(shortened, @"\n\[\.\.\. (\d+) characters of the document omitted \.\.\.\]\n");
+        Assert.True(marker.Success);
+        var head = shortened[..marker.Index];
+        var tail = shortened[(marker.Index + marker.Length)..];
+        Assert.EndsWith("Beispielartikel", head);
+        Assert.StartsWith("Posten Zeile", tail);
+        Assert.Equal(text.Length, head.Length + int.Parse(marker.Groups[1].Value) + tail.Length);
+    }
+
+    [Fact]
+    public void WhenTextHasNoLineBreaksThenItIsCutWithoutSplittingSurrogatePairs()
+    {
+        var text = string.Concat(Enumerable.Repeat("€😀", 20_000));
+
+        var shortened = ClassificationService.ShortenForModel(text);
+
+        Assert.True(shortened.Length < text.Length);
+        for (var i = 0; i < shortened.Length; i++)
+        {
+            if (char.IsHighSurrogate(shortened[i]))
+                Assert.True(char.IsSurrogatePair(shortened, i++));
+            else
+                Assert.False(char.IsLowSurrogate(shortened[i]));
+        }
+    }
+
+    [Fact]
+    public async Task WhenDocumentTextIsVeryLongThenPromptIsLimitedAndAnswerIsCheckedAgainstFullText()
+    {
+        var (service, handler) = Create("""{"isInvoice": true, "amount": 4711.0, "invoiceDate": "2026-11-02", "issuer": "Beispiel GmbH"}""");
+        var text = "Beispiel GmbH Rechnung\n" + Lines("Mitte", 2000) + "Zwischensumme 4.711,00 EUR\n" + Lines("Mitte", 2000);
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(text), []);
+
+        Assert.True(handler.LastPrompt!.Length < 20_000);
+        Assert.DoesNotContain("4.711,00", handler.LastPrompt);
+        Assert.False(result!.IsAmountUncertain);
+    }
+
+    [Fact]
+    public async Task WhenIncludeRuleMatchesOmittedPartThenRuleStillApplies()
+    {
+        var (service, handler) = Create(NonInvoiceJson);
+        var text = Lines("Mitte", 2000) + "Kundenkonto Stadtwerke Beispielstadt\n" + Lines("Mitte", 2000);
+        var rules = new[] { Rule("Stadtwerke", "stadtwerke beispielstadt", ClassificationRuleMatcher.IncludeAction) };
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(text), rules);
+
+        Assert.DoesNotContain("Kundenkonto Stadtwerke", handler.LastPrompt);
+        Assert.True(result!.IsInvoice);
+        Assert.Equal("Stadtwerke", result.MatchedRule);
+    }
+
+    [Fact]
+    public async Task WhenModelIsAskedThenContextWindowOfLlama3IsRequested()
+    {
+        var (service, handler) = Create(InvoiceJson);
+
+        await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
+
+        Assert.Equal(8192, handler.LastContextLength);
     }
 
     [Fact]
