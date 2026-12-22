@@ -56,6 +56,9 @@ public sealed class ClassificationService : IInvoiceClassifier
         Rules:
         - "amount" must be a number (decimal), not a string.
         - "invoiceDate" must be in ISO 8601 format (yyyy-MM-dd).
+        - Numeric dates in German documents are day/month/year, whether written with "." or "/":
+          "Belegdatum 09/11/2026" and "09.11.2026" both mean 9 November 2026, so "invoiceDate" is "2026-11-09".
+          Read a slash date as month/day/year only in US English documents.
         - "issuer" is the company or person name that issued/sent the invoice.
         - Use the total/gross amount including tax if available.
         - "invoiceNumber" is the number the issuer assigned to the invoice (Rechnungsnummer, Rechnungs-Nr., Invoice No.),
@@ -173,7 +176,10 @@ public sealed class ClassificationService : IInvoiceClassifier
 
         try
         {
-            return JsonSerializer.Deserialize<InvoiceAnalysis>(StripCodeFence(ollamaResponse.Response));
+            var analysis = JsonSerializer.Deserialize<InvoiceAnalysis>(StripCodeFence(ollamaResponse.Response));
+            return analysis is null
+                ? null
+                : analysis with { InvoiceDate = InvoiceDateCorrector.Correct(analysis.InvoiceDate, documentText) };
         }
         catch (JsonException)
         {

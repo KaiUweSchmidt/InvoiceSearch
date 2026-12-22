@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace InvoiceSearch.Models;
 
 /// <summary>
@@ -34,6 +36,21 @@ public sealed record InvoiceSearchResult
 
     /// <summary>Display text for the duplicate column, empty for unique content.</summary>
     public string CopiesText => CopyCount <= 1 ? string.Empty : IsDuplicate ? $"Dublette ({CopyCount}×)" : $"Original ({CopyCount}×)";
+
+    /// <summary>Days an invoice date may lie after the email's receipt before it counts as implausible.</summary>
+    public const int InvoiceDateToleranceDays = 7;
+
+    /// <summary>
+    /// An invoice cannot be dated well after the email that brought it; such a date was most likely misread
+    /// (e.g. day and month swapped).
+    /// </summary>
+    public bool IsInvoiceDateImplausible
+        => DateOnly.TryParseExact(InvoiceDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            && ReceivedDate != DateTime.MinValue
+            && date > DateOnly.FromDateTime(ReceivedDate).AddDays(InvoiceDateToleranceDays);
+
+    /// <summary>Display text for the invoice date column, with a warning sign for an implausible date.</summary>
+    public string? InvoiceDateText => IsInvoiceDateImplausible ? $"{InvoiceDate} ⚠" : InvoiceDate;
 
     /// <summary>Whether <paramref name="other"/> is this document or another copy of its content.</summary>
     public bool IsCopyOf(InvoiceSearchResult other)

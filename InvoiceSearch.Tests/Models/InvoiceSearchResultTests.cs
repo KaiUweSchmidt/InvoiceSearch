@@ -4,6 +4,46 @@ namespace InvoiceSearch.Tests.Models;
 
 public class InvoiceSearchResultTests
 {
+    private static readonly DateTime s_received = new(2026, 11, 10, 8, 30, 0);
+
+    [Theory]
+    [InlineData("2026-11-09")]
+    [InlineData("2026-11-17")]
+    public void WhenInvoiceDateIsBeforeOrShortlyAfterReceiptThenItIsPlausible(string invoiceDate)
+    {
+        var result = new InvoiceSearchResult { ReceivedDate = s_received, InvoiceDate = invoiceDate };
+
+        Assert.False(result.IsInvoiceDateImplausible);
+        Assert.Equal(invoiceDate, result.InvoiceDateText);
+    }
+
+    [Fact]
+    public void WhenInvoiceDateIsWellAfterReceiptThenItIsMarked()
+    {
+        var result = new InvoiceSearchResult { ReceivedDate = new DateTime(2026, 9, 12), InvoiceDate = "2026-11-09" };
+
+        Assert.True(result.IsInvoiceDateImplausible);
+        Assert.Equal("2026-11-09 ⚠", result.InvoiceDateText);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("unbekannt")]
+    public void WhenInvoiceDateIsMissingOrUnparsableThenItIsNotMarked(string? invoiceDate)
+    {
+        var result = new InvoiceSearchResult { ReceivedDate = s_received, InvoiceDate = invoiceDate };
+
+        Assert.False(result.IsInvoiceDateImplausible);
+    }
+
+    [Fact]
+    public void WhenReceivedDateIsUnknownThenInvoiceDateIsNotMarked()
+    {
+        var result = new InvoiceSearchResult { InvoiceDate = "2026-11-09" };
+
+        Assert.False(result.IsInvoiceDateImplausible);
+    }
+
     [Fact]
     public void WhenCreatedWithDefaultsThenStringPropertiesAreEmpty()
     {

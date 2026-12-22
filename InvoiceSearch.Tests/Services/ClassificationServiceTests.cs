@@ -420,4 +420,25 @@ public class ClassificationServiceTests
 
         Assert.Null(result);
     }
+
+    [Fact]
+    public async Task WhenModelSwapsDayAndMonthOfGermanSlashDateThenDateIsCorrected()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 12.5, "invoiceDate": "2026-09-11", "issuer": "Muster Software GmbH"}""");
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Rechnung Muster Software GmbH, Belegdatum 09/11/2026, Gesamtbetrag 12,50 EUR inkl. MwSt"), []);
+
+        Assert.Equal("2026-11-09", result!.InvoiceDate);
+    }
+
+    [Fact]
+    public async Task WhenPromptIsBuiltThenItExplainsGermanDayMonthOrder()
+    {
+        var (service, handler) = Create(InvoiceJson);
+
+        await service.AnalyzeDocumentAsync(new ClassificationInput("Stadtwerke Rechnung"), []);
+
+        Assert.Contains("day/month/year", handler.LastPrompt);
+    }
 }
