@@ -56,7 +56,7 @@ internal sealed class LimitedFilterProvider(long maxDecodedBytes) : IFilterProvi
             throw TooLarge();
     }
 
-    private InvalidDataException TooLarge()
+    private PdfTooLargeException TooLarge()
         => new($"The PDF streams decode to more than {maxDecodedBytes} bytes.");
 
     /// <summary>
@@ -105,3 +105,6 @@ internal sealed class LimitedFilterProvider(long maxDecodedBytes) : IFilterProvi
         }
     }
 }
+
+/// <summary>Thrown when a PDF would need more memory than its limits allow, e.g. a "zip bomb".</summary>
+internal sealed class PdfTooLargeException(string message) : Exception(message);

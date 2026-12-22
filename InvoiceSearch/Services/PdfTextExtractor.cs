@@ -15,7 +15,8 @@ public static class PdfTextExtractor
         ["factur-x.xml", "zugferd-invoice.xml", "xrechnung.xml"], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Upper limit for the decoded size of all streams of one PDF (page content, fonts, embedded files).
+    /// Upper limit for the decoded size of all streams of one PDF (cross-reference streams, page content, fonts,
+    /// embedded files).
     /// Real invoices stay far below; a "zip bomb" (a few KB that inflate to GB) is stopped here.
     /// </summary>
     public const long MaxDecodedBytes = 256L * 1024 * 1024;
@@ -23,7 +24,7 @@ public static class PdfTextExtractor
     /// <summary>
     /// Extracts all text from a PDF document.
     /// Returns an empty string if the PDF contains no text; throws if the PDF is broken or its streams
-    /// decode to more than <see cref="MaxDecodedBytes"/>.
+    /// decode to more than <see cref="MaxDecodedBytes"/> (see also <see cref="XrefStreamGuard"/>).
     /// </summary>
     public static string ExtractText(byte[] pdfData)
     {
@@ -77,5 +78,9 @@ public static class PdfTextExtractor
     }
 
     private static PdfDocument Open(byte[] pdfData)
-        => PdfDocument.Open(pdfData, new ParsingOptions { FilterProvider = new LimitedFilterProvider(MaxDecodedBytes) });
+    {
+        var filterProvider = new LimitedFilterProvider(MaxDecodedBytes);
+        XrefStreamGuard.Check(pdfData, filterProvider);
+        return PdfDocument.Open(pdfData, new ParsingOptions { FilterProvider = filterProvider });
+    }
 }

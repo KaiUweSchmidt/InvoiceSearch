@@ -23,6 +23,17 @@ internal static class EmbeddedFilePdf
     public static byte[] CreateWithEncodedContent(string filter, byte[] encodedContent)
         => Build($"/Filter /{filter}", encodedContent, "anhang.txt", string.Empty, "Anhang"u8.ToArray(), 6);
 
+    /// <summary>
+    /// A Factur-X-like PDF whose cross-reference is a Flate-compressed xref stream, as newer producers write it.
+    /// <paramref name="deflatedXref"/> replaces the real entries (e.g. with a zip bomb), <paramref name="size"/> the /Size.
+    /// </summary>
+    public static byte[] CreateWithXrefStream(
+        string visibleText, string embeddedName, byte[] embeddedData,
+        string type = "/XRef", byte[]? deflatedXref = null, string? size = null)
+        => Build(
+            string.Empty, ContentOf(visibleText), embeddedName, " /Filter /FlateDecode", Deflate(embeddedData), embeddedData.Length,
+            new XrefStreamSpec(type, deflatedXref, size));
+
     public static byte[] ContentOf(string visibleText) => Encoding.ASCII.GetBytes($"BT /F1 12 Tf 50 700 Td ({visibleText}) Tj ET");
 
     /// <summary>
@@ -42,7 +53,8 @@ internal static class EmbeddedFilePdf
     }
 
     private static byte[] Build(
-        string contentFilter, byte[] content, string embeddedName, string embeddedFilter, byte[] embeddedStream, long embeddedSize)
+        string contentFilter, byte[] content, string embeddedName, string embeddedFilter, byte[] embeddedStream, long embeddedSize,
+        XrefStreamSpec? xrefStream = null)
     {
         var objects = new List<byte[]>
         {
@@ -67,12 +79,36 @@ internal static class EmbeddedFilePdf
         }
 
         var xref = output.Position;
+        if (xrefStream is not null)
+        {
+            WriteXrefStream(output, xrefStream, offsets);
+            return output.ToArray();
+        }
+
         var table = new StringBuilder($"xref\n0 {objects.Count + 1}\n0000000000 65535 f \n");
         foreach (var offset in offsets)
             table.Append($"{offset:D10} 00000 n \n");
         table.Append($"trailer\n<< /Size {objects.Count + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
         Write(output, table.ToString());
         return output.ToArray();
+    }
+
+    private sealed record XrefStreamSpec(string Type, byte[]? DeflatedData, string? Size);
+
+    // Entries with W [1 4 2]: type, offset, generation. The xref stream is the last object and lists itself.
+    private static void WriteXrefStream(MemoryStream output, XrefStreamSpec spec, List<long> offsets)
+    {
+        var xref = output.Position;
+        var number = offsets.Count + 1;
+        var entries = new MemoryStream();
+        entries.Write([0, 0, 0, 0, 0, 0xFF, 0xFF]);
+        foreach (var offset in offsets.Append(xref))
+            entries.Write([1, (byte)(offset >> 24), (byte)(offset >> 16), (byte)(offset >> 8), (byte)offset, 0, 0]);
+
+        var data = spec.DeflatedData ?? Deflate(entries.ToArray());
+        Write(output, $"{number} 0 obj\n");
+        output.Write(Stream($"/Type {spec.Type} /Size {spec.Size ?? (number + 1).ToString()} /W [1 4 2] /Root 1 0 R /Filter /FlateDecode", data));
+        Write(output, $"\nendobj\nstartxref\n{xref}\n%%EOF\n");
     }
 
     public static byte[] Deflate(byte[] data)
