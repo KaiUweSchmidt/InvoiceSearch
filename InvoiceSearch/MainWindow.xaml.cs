@@ -43,6 +43,7 @@ public partial class MainWindow : Window
         if (ShowNonInvoicesBox.IsChecked != true && !result.IsInvoice) return false;
         if (HideExcludedBox.IsChecked == true && result.IsExcluded) return false;
         if (HideExportedBox.IsChecked == true && result.ExportedDate.HasValue) return false;
+        if (HideDuplicatesBox.IsChecked == true && result.IsDuplicate) return false;
         return true;
     }
 
@@ -153,6 +154,8 @@ public partial class MainWindow : Window
         try
         {
             await workflow.RunAsync(accounts, ruleRepo.GetAll(), StatusProgress(), _cts.Token);
+            // Duplicates are only known from the database once all accounts were searched.
+            SyncResultsWithCache(cacheRepo);
 
             StatusText.Text = $"Suche abgeschlossen – {InvoiceCount} Rechnung(en) gefunden."
                 + SkippedSummary(workflow.UncheckedAttachments, workflow.PdfsWithoutText);
@@ -175,6 +178,7 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
+            SyncResultsWithCache(cacheRepo);
             StatusText.Text = $"Suche abgebrochen – {InvoiceCount} Rechnung(en) bisher gefunden."
                 + SkippedSummary(workflow.UncheckedAttachments, workflow.PdfsWithoutText);
         }
@@ -273,14 +277,17 @@ public partial class MainWindow : Window
         SyncResultsWithCache(cacheRepo);
 
         var workflow = new ExportWorkflow(cacheRepo);
-        workflow.DocumentExported += AddOrReplaceResult;
         workflow.Run(settings.ExportPath);
 
+        // The export date also reaches copies of the exported content, which the event does not report.
+        SyncResultsWithCache(cacheRepo);
         var failed = workflow.Failures;
         _view.Refresh();
         StatusText.Text = failed.Count == 0
             ? $"{workflow.Exported} Rechnung(en) exportiert nach \"{settings.ExportPath}\"."
             : $"{workflow.Exported} Rechnung(en) exportiert, {failed.Count} fehlgeschlagen.";
+        if (workflow.Duplicates > 0)
+            StatusText.Text += $" {workflow.Duplicates} Dublette(n) bereits exportierter Rechnungen nur als exportiert markiert.";
 
         if (failed.Count > 0)
         {
@@ -352,12 +359,7 @@ public partial class MainWindow : Window
         foreach (var result in selected)
         {
             cacheRepo.SetExcluded(result.AccountId, result.Folder, result.Uid, result.AttachmentName, exclude);
-
-            var index = _results.IndexOf(result);
-            if (index >= 0)
-            {
-                _results[index] = result with { IsExcluded = exclude };
-            }
+            UpdateCopies(result, r => r with { IsExcluded = exclude });
         }
 
         _view.Refresh();
@@ -380,13 +382,26 @@ public partial class MainWindow : Window
         foreach (var result in selected)
         {
             cacheRepo.SetClassifiedManually(result.AccountId, result.Folder, result.Uid, result.AttachmentName, isInvoice);
-            AddOrReplaceResult(result with { IsInvoice = isInvoice, ClassifiedManually = true });
+            UpdateCopies(result, r => r with { IsInvoice = isInvoice, ClassifiedManually = true });
         }
 
         _view.Refresh();
         StatusText.Text = isInvoice
             ? $"{selected.Count} Dokument(e) als Rechnung markiert."
             : $"{selected.Count} Dokument(e) als keine Rechnung markiert.";
+    }
+
+    /// <summary>
+    /// Applies a manual decision to the document and to all copies of its content in the list, as the
+    /// repository does in the database.
+    /// </summary>
+    private void UpdateCopies(InvoiceSearchResult result, Func<InvoiceSearchResult, InvoiceSearchResult> change)
+    {
+        for (var i = 0; i < _results.Count; i++)
+        {
+            if (_results[i].IsCopyOf(result))
+                _results[i] = change(_results[i]);
+        }
     }
 
     private void OnOpenAttachmentClick(object sender, RoutedEventArgs e)

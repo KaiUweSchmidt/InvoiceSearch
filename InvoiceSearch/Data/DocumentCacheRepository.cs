@@ -48,6 +48,7 @@ public sealed class DocumentCacheRepository : IDisposable
                 IsInvoice INTEGER NOT NULL DEFAULT 1,
                 ClassifiedManually INTEGER NOT NULL DEFAULT 0,
                 InvoiceNumber TEXT,
+                ContentHash TEXT,
                 PRIMARY KEY (AccountId, Folder, Uid, AttachmentName),
                 FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
             """;
@@ -63,7 +64,47 @@ public sealed class DocumentCacheRepository : IDisposable
         EnsureColumn("CachedDocuments", "IsInvoice", "INTEGER NOT NULL DEFAULT 1");
         EnsureColumn("CachedDocuments", "ClassifiedManually", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn("CachedDocuments", "InvoiceNumber", "TEXT");
+        EnsureColumn("CachedDocuments", "ContentHash", "TEXT");
         MigrateFolderIntoKey();
+        BackfillContentHashes();
+
+        // Created after the rebuild above, which would drop it together with the old table.
+        cmd.CommandText = "CREATE INDEX IF NOT EXISTS IX_CachedDocuments_ContentHash ON CachedDocuments (ContentHash)";
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Rows cached by older versions have no content hash yet. Only rows with content are touched, so this
+    /// finds nothing to do after the first run.
+    /// </summary>
+    private void BackfillContentHashes()
+    {
+        var pending = new List<(long RowId, string Hash)>();
+        using (var select = _connection.CreateCommand())
+        {
+            select.CommandText = "SELECT rowid, AttachmentData FROM CachedDocuments WHERE ContentHash IS NULL AND length(AttachmentData) > 0";
+            using var reader = select.ExecuteReader();
+            while (reader.Read())
+                pending.Add((reader.GetInt64(0), CachedDocument.ComputeContentHash((byte[])reader.GetValue(1))!));
+        }
+
+        if (pending.Count == 0)
+            return;
+
+        using var transaction = _connection.BeginTransaction();
+        using var update = _connection.CreateCommand();
+        update.Transaction = transaction;
+        update.CommandText = "UPDATE CachedDocuments SET ContentHash = @hash WHERE rowid = @rowId";
+        var hash = update.Parameters.Add("@hash", SqliteType.Text);
+        var rowId = update.Parameters.Add("@rowId", SqliteType.Integer);
+        foreach (var row in pending)
+        {
+            hash.Value = row.Hash;
+            rowId.Value = row.RowId;
+            update.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
     }
 
     /// <summary>
@@ -130,25 +171,35 @@ public sealed class DocumentCacheRepository : IDisposable
 
     /// <summary>
     /// Saves or updates a cached document with all data. A manual invoice/non-invoice decision
-    /// of an existing row is kept.
+    /// of an existing row is kept. A new copy of content that is already cached, e.g. the same invoice
+    /// received in another account, takes over the exclusion, the manual classification and the export
+    /// date of the existing copies.
     /// </summary>
     public void SaveCachedDocument(CachedDocument doc)
     {
         ArgumentNullException.ThrowIfNull(doc);
+
+        var contentHash = CachedDocument.ComputeContentHash(doc.AttachmentData);
+        var copies = contentHash is null ? null : GetCopyDecisions(contentHash);
+        var isExcluded = doc.IsExcluded || copies?.IsExcluded == true;
+        var exportedDate = doc.ExportedDate ?? copies?.ExportedDate;
+        var classifiedManually = doc.ClassifiedManually || copies?.ManualIsInvoice is not null;
+        var isInvoice = doc.ClassifiedManually ? doc.IsInvoice : copies?.ManualIsInvoice ?? doc.IsInvoice;
 
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             INSERT INTO CachedDocuments
                 (AccountId, Folder, Uid, AttachmentName, DocumentText, AttachmentData,
                  "From", ReceivedDate, Subject, InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule,
-                 IsInvoice, ClassifiedManually, InvoiceNumber)
+                 IsInvoice, ClassifiedManually, InvoiceNumber, ContentHash)
             VALUES
                 (@accountId, @folder, @uid, @attachmentName, @documentText, @attachmentData,
                  @from, @receivedDate, @subject, @amount, @invoiceDate, @issuer, @isExcluded, @exportedDate, @matchedRule,
-                 @isInvoice, @classifiedManually, @invoiceNumber)
+                 @isInvoice, @classifiedManually, @invoiceNumber, @contentHash)
             ON CONFLICT(AccountId, Folder, Uid, AttachmentName) DO UPDATE SET
                 DocumentText = @documentText,
                 AttachmentData = @attachmentData,
+                ContentHash = @contentHash,
                 InvoiceAmount = @amount,
                 InvoiceDate = @invoiceDate,
                 InvoiceIssuer = @issuer,
@@ -168,17 +219,49 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.Parameters.AddWithValue("@amount", doc.InvoiceAmount.HasValue ? doc.InvoiceAmount.Value : DBNull.Value);
         cmd.Parameters.AddWithValue("@invoiceDate", doc.InvoiceDate ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@issuer", doc.InvoiceIssuer ?? (object)DBNull.Value);
-        cmd.Parameters.AddWithValue("@isExcluded", doc.IsExcluded ? 1 : 0);
-        cmd.Parameters.AddWithValue("@exportedDate", doc.ExportedDate.HasValue ? doc.ExportedDate.Value.ToString("o") : DBNull.Value);
+        cmd.Parameters.AddWithValue("@isExcluded", isExcluded ? 1 : 0);
+        cmd.Parameters.AddWithValue("@exportedDate", exportedDate.HasValue ? exportedDate.Value.ToString("o") : DBNull.Value);
         cmd.Parameters.AddWithValue("@matchedRule", doc.MatchedRule ?? (object)DBNull.Value);
-        cmd.Parameters.AddWithValue("@isInvoice", doc.IsInvoice ? 1 : 0);
-        cmd.Parameters.AddWithValue("@classifiedManually", doc.ClassifiedManually ? 1 : 0);
+        cmd.Parameters.AddWithValue("@isInvoice", isInvoice ? 1 : 0);
+        cmd.Parameters.AddWithValue("@classifiedManually", classifiedManually ? 1 : 0);
         cmd.Parameters.AddWithValue("@invoiceNumber", doc.InvoiceNumber ?? (object)DBNull.Value);
+        cmd.Parameters.AddWithValue("@contentHash", contentHash ?? (object)DBNull.Value);
         cmd.ExecuteNonQuery();
     }
 
+    private sealed record CopyDecisions(bool IsExcluded, DateTime? ExportedDate, bool? ManualIsInvoice);
+
+    /// <summary>
+    /// Returns the decisions already made for cached copies of the content, or <c>null</c> if there is none.
+    /// Copies cached before duplicates were recognized may disagree: then exclusion wins, the earliest
+    /// export date counts and any manual classification is taken.
+    /// </summary>
+    private CopyDecisions? GetCopyDecisions(string contentHash)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT COUNT(*), MAX(IsExcluded), MIN(ExportedDate),
+                   (SELECT IsInvoice FROM CachedDocuments WHERE ContentHash = @hash AND ClassifiedManually = 1 LIMIT 1)
+            FROM CachedDocuments WHERE ContentHash = @hash
+            """;
+        cmd.Parameters.AddWithValue("@hash", contentHash);
+        using var reader = cmd.ExecuteReader();
+        reader.Read();
+        if (reader.GetInt64(0) == 0)
+            return null;
+
+        return new CopyDecisions(
+            reader.GetInt64(1) != 0,
+            reader.IsDBNull(2) ? null : ParseDate(reader.GetString(2)),
+            reader.IsDBNull(3) ? null : reader.GetInt64(3) != 0);
+    }
+
+    private static DateTime? ParseDate(string value) => DateTime.TryParse(value, out var date) ? date : null;
+
     /// <summary>
     /// Returns all cached documents (invoices and non-invoices) as display DTOs ordered by date descending.
+    /// Of several copies of the same content, the earliest received one is the original and the others
+    /// are duplicates.
     /// </summary>
     public List<InvoiceSearchResult> GetAllCachedResults()
     {
@@ -186,7 +269,10 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.CommandText = """
             SELECT AccountId, Folder, Uid, "From", ReceivedDate, Subject, AttachmentName,
                    InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule,
-                   IsInvoice, ClassifiedManually, InvoiceNumber
+                   IsInvoice, ClassifiedManually, InvoiceNumber, ContentHash,
+                   CASE WHEN ContentHash IS NULL THEN 1 ELSE COUNT(*) OVER (PARTITION BY ContentHash) END,
+                   CASE WHEN ContentHash IS NULL THEN 1 ELSE ROW_NUMBER() OVER (
+                       PARTITION BY ContentHash ORDER BY ReceivedDate, AccountId, Folder, Uid, AttachmentName) END
             FROM CachedDocuments
             ORDER BY ReceivedDate DESC
             """;
@@ -212,7 +298,10 @@ public sealed class DocumentCacheRepository : IDisposable
                 MatchedRule = reader.IsDBNull(12) ? null : reader.GetString(12),
                 IsInvoice = reader.GetInt32(13) != 0,
                 ClassifiedManually = reader.GetInt32(14) != 0,
-                InvoiceNumber = reader.IsDBNull(15) ? null : reader.GetString(15)
+                InvoiceNumber = reader.IsDBNull(15) ? null : reader.GetString(15),
+                ContentHash = reader.IsDBNull(16) ? null : reader.GetString(16),
+                CopyCount = reader.GetInt32(17),
+                IsDuplicate = reader.GetInt64(18) > 1
             });
         }
 
@@ -281,15 +370,22 @@ public sealed class DocumentCacheRepository : IDisposable
         return cmd.ExecuteNonQuery() > 0;
     }
 
+    private const string KeyCondition =
+        "AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName";
+
+    private const string SameContentCondition =
+        $"ContentHash = (SELECT ContentHash FROM CachedDocuments WHERE {KeyCondition})";
+
     /// <summary>
-    /// Marks a document manually as invoice or non-invoice; reclassification no longer changes it.
+    /// Marks a document and all copies of its content manually as invoice or non-invoice; reclassification
+    /// no longer changes them.
     /// </summary>
     public void SetClassifiedManually(int accountId, string folder, uint uid, string attachmentName, bool isInvoice)
     {
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
+        cmd.CommandText = $"""
             UPDATE CachedDocuments SET IsInvoice = @isInvoice, ClassifiedManually = 1
-            WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
+            WHERE ({KeyCondition}) OR {SameContentCondition}
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
         cmd.Parameters.AddWithValue("@folder", folder);
@@ -300,14 +396,14 @@ public sealed class DocumentCacheRepository : IDisposable
     }
 
     /// <summary>
-    /// Sets the excluded state for a cached document.
+    /// Sets the excluded state for a cached document and all copies of its content.
     /// </summary>
     public void SetExcluded(int accountId, string folder, uint uid, string attachmentName, bool isExcluded)
     {
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
+        cmd.CommandText = $"""
             UPDATE CachedDocuments SET IsExcluded = @isExcluded
-            WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
+            WHERE ({KeyCondition}) OR {SameContentCondition}
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
         cmd.Parameters.AddWithValue("@folder", folder);
@@ -318,14 +414,15 @@ public sealed class DocumentCacheRepository : IDisposable
     }
 
     /// <summary>
-    /// Records the export timestamp for a document.
+    /// Records the export timestamp for a document and for all copies of its content not exported yet;
+    /// copies exported earlier keep their date.
     /// </summary>
     public void SetExportedDate(int accountId, string folder, uint uid, string attachmentName, DateTime exportedDate)
     {
         using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
+        cmd.CommandText = $"""
             UPDATE CachedDocuments SET ExportedDate = @exportedDate
-            WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
+            WHERE ({KeyCondition}) OR (ExportedDate IS NULL AND {SameContentCondition})
             """;
         cmd.Parameters.AddWithValue("@accountId", accountId);
         cmd.Parameters.AddWithValue("@folder", folder);

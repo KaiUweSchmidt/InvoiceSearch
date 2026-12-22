@@ -22,6 +22,9 @@ public abstract class WorkflowFixture : IDisposable
         Rules = new ClassificationRuleRepository(_connection);
     }
 
+    /// <summary>For setting up states older versions left behind.</summary>
+    protected SqliteConnection Connection => _connection;
+
     protected AccountRepository Accounts { get; }
 
     protected DocumentCacheRepository Cache { get; }
@@ -37,13 +40,18 @@ public abstract class WorkflowFixture : IDisposable
         return Accounts.GetAll().Single(a => a.DisplayName == name);
     }
 
-    protected static CachedDocument Document(int accountId, uint uid, bool isInvoice = true, string name = "rechnung.pdf") => new()
+    /// <summary>
+    /// A document whose content differs per UID unless <paramref name="data"/> is given, so that only
+    /// documents meant as copies of the same content are duplicates.
+    /// </summary>
+    protected static CachedDocument Document(
+        int accountId, uint uid, bool isInvoice = true, string name = "rechnung.pdf", byte[]? data = null) => new()
     {
         AccountId = accountId,
         Uid = uid,
         AttachmentName = name,
         DocumentText = "Rechnung",
-        AttachmentData = [1, 2, 3],
+        AttachmentData = data ?? [1, 2, 3, (byte)uid],
         ReceivedDate = new DateTime(2026, 1, 20),
         InvoiceDate = "2026-01-15",
         IsInvoice = isInvoice

@@ -108,7 +108,8 @@ public sealed class HeadlessRunner(
         foreach (var failure in workflow.Failures)
             log.Write($"Export fehlgeschlagen: {failure}");
         log.Write($"Export abgeschlossen: {workflow.Exported} Rechnung(en) exportiert, {workflow.Failures.Count} fehlgeschlagen, "
-            + $"{workflow.WithoutContent} ohne gespeicherten Inhalt übersprungen.");
+            + $"{workflow.WithoutContent} ohne gespeicherten Inhalt übersprungen, "
+            + $"{workflow.Duplicates} Dublette(n) bereits exportierter Rechnungen nur markiert.");
         _partialFailure |= workflow.Failures.Count > 0;
     }
 }

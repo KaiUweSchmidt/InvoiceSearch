@@ -67,17 +67,19 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - Automatische Gruppierung in Verzeichnisse nach Jahr und Monat des Rechnungsdatums (`<Jahr>\<MM Monat>`, z. B. `2026\01 Januar`); Rechnungen ohne erkennbares Datum landen in `Unbekannt`. Bereits exportierte Dateien werden nicht verschoben.
 - Dateinamen von Anhängen werden vor dem Speichern bereinigt (keine Pfadanteile, keine ungültigen Zeichen oder reservierten Windows-Namen); bei Namensgleichheit wird ` (1)`, ` (2)` … angehängt
 - Export-Zeitstempel wird pro Dokument gespeichert und in der Übersicht angezeigt
+- Dubletten werden nur einmal exportiert: Derselbe Anhang (gleicher Inhalt, erkannt per SHA-256), z. B. dieselbe Rechnung in zwei Konten, landet nur einmal im Ablageort. Die weiteren Exemplare bekommen das Exportdatum des exportierten, auch wenn sie erst bei einer späteren Suche dazukommen
 
 ### Betrieb ohne Oberfläche
 - Suche, Neuklassifizierung und Export laufen auf Wunsch ohne Fenster und Dialoge, z. B. über die Windows-Aufgabenplanung (siehe [Kommandozeile](#kommandozeile))
 - Es arbeitet immer nur ein Lauf gleichzeitig, egal ob im Fenster oder per Kommandozeile; ein zweiter bricht mit einer Meldung ab
 
 ### Verwaltung & Anzeige
-- DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Rechnungsnummer, Regel, Exportiert
+- DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Rechnungsnummer, Regel, Exportiert, Dublette
+- Die Spalte *Dublette* kennzeichnet Anhänge, die mehrfach vorliegen: Das zuerst eingegangene Exemplar ist das „Original“, die übrigen sind „Dublette“, jeweils mit der Zahl der Exemplare. Ausschließen, Einschließen und das manuelle Einordnen gelten immer für alle Exemplare; ein später gefundenes Exemplar übernimmt sie
 - Die Übersicht zeigt standardmäßig nur Rechnungen. Mit *Auch Nicht-Rechnungen zeigen* erscheinen alle gecachten Dokumente, dazu die Spalte *Rechnung*
 - Manuelles Einordnen per Kontextmenü (Mehrfachauswahl): *Als Rechnung markieren* / *Als keine Rechnung markieren*. Die Entscheidung bleibt bei *Neu klassifizieren* und bei erneuter Suche erhalten
 - Manuelles Ausschließen/Einschließen einzelner Dokumente vom Export (Mehrfachauswahl), unabhängig davon, ob ein Dokument als Rechnung gilt
-- Filter: Ausgeschlossene und/oder bereits exportierte Dokumente ausblenden
+- Filter: Ausgeschlossene, bereits exportierte Dokumente und/oder Dubletten ausblenden
 - Anhänge direkt aus der App heraus öffnen (nur PDF und Text; jeweils in einem eigenen Unterordner unter `%TEMP%\InvoiceSearch\`, Unterordner älter als ein Tag werden beim nächsten Öffnen entfernt)
 - Fensterposition und -größe werden sitzungsübergreifend gespeichert
 
