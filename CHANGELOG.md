@@ -13,6 +13,9 @@ Alle nennenswerten Änderungen für Anwender. Neueste Version oben.
 ### Sicherheit
 - **Größengrenze für Anhänge:** Anhänge über 50 MB werden nicht mehr geöffnet und nicht in der Datenbank gespeichert, sondern als nicht prüfbar mit Absender, Betreff und Namen abgelegt; die Statuszeile meldet sie. Ein präpariertes PDF, das beim Entpacken riesig wird („Zip-Bombe“), kann die App nicht mehr zum Absturz bringen: Mehr als 256 MB entpackt gilt ebenfalls als nicht prüfbar. Gewöhnliche Rechnungen sind davon nicht betroffen.
 
+### Behoben
+- **Tag und Monat im Rechnungsdatum nicht mehr vertauscht:** Bei Rechnungen mit Datum wie `09/11/2026` (z. B. deutsche Microsoft-Rechnungen) machte das KI-Modell daraus den 11. September statt des 9. November, und der Export legte die Rechnung in den falschen Monatsordner. Die App prüft das Datum jetzt am Dokumenttext nach und korrigiert es, wenn es dort nur in vertauschter Lesart steht; US-Rechnungen bleiben unverändert. Ein Rechnungsdatum, das deutlich (mehr als 7 Tage) nach dem Eingang der Mail liegt, ist in der Übersicht fett mit ⚠ markiert. Bereits gespeicherte Rechnungen korrigiert *Neu klassifizieren*.
+
 ## 1.2.0 (2026-12-16)
 
 ### Neu

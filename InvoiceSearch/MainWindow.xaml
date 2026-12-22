@@ -81,7 +81,18 @@
                         </Style>
                     </DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>
-                <DataGridTextColumn Header="Rechnungsdatum" Binding="{Binding InvoiceDate}" Width="120"/>
+                <DataGridTextColumn Header="Rechnungsdatum" Binding="{Binding InvoiceDateText}" SortMemberPath="InvoiceDate" Width="120">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsInvoiceDateImplausible}" Value="True">
+                                    <Setter Property="FontWeight" Value="Bold"/>
+                                    <Setter Property="ToolTip" Value="Das Rechnungsdatum liegt deutlich nach dem Eingang der Mail. Bitte prüfen, ob Tag und Monat vertauscht sind."/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
                 <DataGridTextColumn Header="Rechnungsersteller" Binding="{Binding InvoiceIssuer}" Width="160"/>
                 <DataGridTextColumn Header="Rechnungsnummer" Binding="{Binding InvoiceNumber}" Width="130"/>
                 <DataGridTextColumn Header="Regel" Binding="{Binding MatchedRule}" Width="120"/>
