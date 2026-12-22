@@ -192,18 +192,28 @@ public sealed class ClassificationService : IInvoiceClassifier
     /// <summary>
     /// Checks the model's answer against the document text: placeholders copied from the prompt are dropped,
     /// a swapped date is repaired and an amount that does not occur in the text is marked as uncertain.
+    /// An amount that does not occur in the text and is a stock answer (see <see cref="s_stockAmounts"/>) is dropped.
     /// </summary>
     private static InvoiceAnalysis CheckAnswer(InvoiceAnalysis analysis, string documentText)
     {
         var invoiceDate = DropPlaceholder(analysis.InvoiceDate);
+        var amountFound = analysis.Amount is not { } amount || InvoiceAmountVerifier.OccursIn(amount, documentText);
+        var dropAmount = !amountFound && s_stockAmounts.Contains(analysis.Amount!.Value);
         return analysis with
         {
+            Amount = dropAmount ? null : analysis.Amount,
             InvoiceDate = InvoiceDateCorrector.Correct(invoiceDate, documentText),
             Issuer = DropPlaceholder(analysis.Issuer),
             InvoiceNumber = DropPlaceholder(analysis.InvoiceNumber),
-            IsAmountUncertain = analysis.Amount is { } amount && !InvoiceAmountVerifier.OccursIn(amount, documentText)
+            IsAmountUncertain = !amountFound && !dropAmount
         };
     }
+
+    /// <summary>
+    /// Amounts llama3 answers when the document states none: 123.45 from the example of earlier prompt versions
+    /// (still returned with the current prompt) and 0. Without a match in the text they carry no information.
+    /// </summary>
+    private static readonly HashSet<decimal> s_stockAmounts = [123.45m, 0m];
 
     /// <summary>
     /// The prompt shows placeholders in angle brackets; a model that finds nothing sometimes returns them unchanged.

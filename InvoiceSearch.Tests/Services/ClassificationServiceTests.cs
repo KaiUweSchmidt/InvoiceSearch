@@ -238,8 +238,8 @@ public class ClassificationServiceTests
     }
 
     [Theory]
-    [InlineData("123.45", 123.45)]
-    [InlineData("123,45", 123.45)]
+    [InlineData("678.45", 678.45)]
+    [InlineData("678,45", 678.45)]
     [InlineData("1.234,56 EUR", 1234.56)]
     [InlineData("€ 1,234.56", 1234.56)]
     [InlineData("1.234.567", 1234567)]
@@ -446,12 +446,12 @@ public class ClassificationServiceTests
     [Fact]
     public async Task WhenAmountIsNotInDocumentTextThenItIsKeptButMarkedUncertain()
     {
-        var (service, _) = Create("""{"isInvoice": true, "amount": 123.45, "invoiceDate": "2026-11-02", "issuer": "Muster Software GmbH"}""");
+        var (service, _) = Create("""{"isInvoice": true, "amount": 98.7, "invoiceDate": "2026-11-02", "issuer": "Muster Software GmbH"}""");
 
         var result = await service.AnalyzeDocumentAsync(
             new ClassificationInput("Rechnung Muster Software GmbH vom 02.11.2026, Gesamtbetrag 89,00 EUR"), []);
 
-        Assert.Equal(123.45m, result!.Amount);
+        Assert.Equal(98.7m, result!.Amount);
         Assert.True(result.IsAmountUncertain);
     }
 
@@ -487,6 +487,35 @@ public class ClassificationServiceTests
             + "Ab dem 01.12.2026 berechnen wir 12,99 EUR monatlich."), []);
 
         Assert.Equal(0m, result!.Amount);
+        Assert.False(result.IsAmountUncertain);
+    }
+
+    [Theory]
+    [InlineData("123.45")]
+    [InlineData("0")]
+    [InlineData("0.0")]
+    public async Task WhenStockAmountIsNotInDocumentTextThenItIsDropped(string amountJson)
+    {
+        var (service, _) = Create($$"""{"isInvoice": true, "amount": {{amountJson}}, "invoiceDate": "2026-11-02", "issuer": "Muster Software GmbH"}""");
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Rechnung Muster Software GmbH vom 02.11.2026, Betrag siehe Anlage"), []);
+
+        Assert.True(result!.IsInvoice);
+        Assert.Null(result.Amount);
+        Assert.False(result.IsAmountUncertain);
+        Assert.Equal("Muster Software GmbH", result.Issuer);
+    }
+
+    [Fact]
+    public async Task WhenStockAmountIsInDocumentTextThenItIsKept()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 123.45, "invoiceDate": "2026-11-02", "issuer": "Muster Software GmbH"}""");
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Rechnung Muster Software GmbH, Gesamtbetrag 123,45 EUR"), []);
+
+        Assert.Equal(123.45m, result!.Amount);
         Assert.False(result.IsAmountUncertain);
     }
 
