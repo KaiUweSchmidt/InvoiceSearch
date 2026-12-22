@@ -437,6 +437,17 @@ public class ClassificationServiceTests
     }
 
     [Fact]
+    public async Task WhenEnglishDateIsAmbiguousAndModelDateLiesAfterReceiptThenReadingBeforeReceiptIsTaken()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 80, "invoiceDate": "2026-05-03", "issuer": "Example Trading Ltd"}""");
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Example Trading Ltd, Invoice date: 05/03/2026, Total due 80.00 GBP", ReceivedDate: new DateTime(2026, 3, 15)), []);
+
+        Assert.Equal("2026-03-05", result!.InvoiceDate);
+    }
+
+    [Fact]
     public async Task WhenPromptIsBuiltThenItExplainsGermanDayMonthOrder()
     {
         var (service, handler) = Create(InvoiceJson);

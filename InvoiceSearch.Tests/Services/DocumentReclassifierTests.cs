@@ -236,6 +236,7 @@ public class DocumentReclassifierTests : IDisposable
         Assert.Equal("Stadtwerke <info@example.com>", input.From);
         Assert.Equal("Ihre Rechnung", input.Subject);
         Assert.Equal("rechnung.pdf", input.AttachmentName);
+        Assert.Equal(new DateTime(2026, 1, 20), input.ReceivedDate);
     }
 
     [Fact]

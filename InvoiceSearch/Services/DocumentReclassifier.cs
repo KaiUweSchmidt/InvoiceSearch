@@ -47,7 +47,9 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
 
         var analysis = await MailProcessor.ClassifyAsync(
             classifier,
-            new ClassificationInput(documentText ?? string.Empty, document.From, document.Subject, document.AttachmentName, embeddedEInvoice),
+            new ClassificationInput(
+                documentText ?? string.Empty, document.From, document.Subject, document.AttachmentName, embeddedEInvoice,
+                document.ReceivedDate),
             rules, cancellationToken);
 
         if (analysis is null)
