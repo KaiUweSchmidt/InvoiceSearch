@@ -33,7 +33,7 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 ### E-Rechnungen (XRechnung)
 - XML-Anhänge im Format einer E-Rechnung nach EN 16931 werden ohne KI-Modell gelesen, in beiden Syntaxen: UBL (`Invoice`) und CII (`CrossIndustryInvoice`), erkannt am Namensraum des Wurzelelements
 - Übernommen werden Zahlbetrag (fehlt er, der Bruttobetrag), Rechnungsdatum und Verkäufer als Aussteller. Die Spalte *Regel* zeigt „E-Rechnung“
-- Gutschriften (UBL `CreditNote` oder Rechnungsart 381) gelten als keine Rechnung, Spalte *Regel* „E-Rechnung (Gutschrift)“
+- Gutschriften (UBL `CreditNote` oder Rechnungsart 381) erscheinen ebenfalls in der Übersicht und im Export, damit sie dem Steuerberater vorliegen. Erkennbar sind sie an „E-Rechnung (Gutschrift)“ in der Spalte *Regel*; der Betrag steht wie im Beleg, ohne Minuszeichen
 - Klassifikationsregeln gelten weiter: Ausschließen lehnt auch eine E-Rechnung ab, bei Einschließen steht der Regelname in der Spalte *Regel*
 - Ollama wird für E-Rechnungen nicht gebraucht; das gilt auch für *Neu klassifizieren*, das bereits gespeicherte E-Rechnungen so nachträglich erkennt
 - Das XML wird sicher gelesen (keine DTD, keine externen Verweise, höchstens 20 Mio. Zeichen). Anderes oder defektes XML geht wie bisher als Text an das Modell

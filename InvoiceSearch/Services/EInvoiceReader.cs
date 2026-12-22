@@ -16,7 +16,7 @@ public static class EInvoiceReader
     /// <summary>Shown in the "Regel" column when the e-invoice decided and no user rule matched.</summary>
     public const string MatchedRuleName = "E-Rechnung";
 
-    /// <summary>Shown in the "Regel" column for an e-invoice credit note, which is no invoice.</summary>
+    /// <summary>Shown in the "Regel" column for an e-invoice credit note, so it can be told apart from an invoice.</summary>
     public const string CreditNoteRuleName = "E-Rechnung (Gutschrift)";
 
     // Real XRechnungen with embedded attachments reach a few MB; anything far beyond is not read as XML.
@@ -44,7 +44,8 @@ public static class EInvoiceReader
 
     /// <summary>
     /// Returns the analysis if the text is a UBL or CII e-invoice, otherwise <c>null</c>.
-    /// A credit note is returned as non-invoice. Broken or foreign XML returns <c>null</c> and never throws.
+    /// A credit note counts as invoice too (it goes to the tax advisor as well) and is marked by
+    /// <see cref="CreditNoteRuleName"/>; its amount is read as stated, not negated. Broken or foreign XML returns <c>null</c> and never throws.
     /// </summary>
     public static InvoiceAnalysis? TryRead(string? documentText)
     {
@@ -122,9 +123,8 @@ public static class EInvoiceReader
         return Result(isCreditNote, amount, date, issuer);
     }
 
-    // Credit notes keep their fields so that an Include rule that forces them to an invoice still has values.
     private static InvoiceAnalysis Result(bool isCreditNote, decimal? amount, string? date, string? issuer)
-        => new(!isCreditNote, amount, date, issuer) { MatchedRule = isCreditNote ? CreditNoteRuleName : MatchedRuleName };
+        => new(true, amount, date, issuer) { MatchedRule = isCreditNote ? CreditNoteRuleName : MatchedRuleName };
 
     private static string? Value(XElement? element)
     {

@@ -64,32 +64,47 @@ public class EInvoiceReaderTests
     }
 
     [Fact]
-    public void WhenCiiTypeCodeIsCreditNoteThenResultIsNoInvoice()
+    public void WhenCiiTypeCodeIsCreditNoteThenItIsListedAsCreditNoteWithUnchangedAmount()
     {
         var text = CiiInvoice.Replace("<ram:TypeCode>380</ram:TypeCode>", "<ram:TypeCode>381</ram:TypeCode>", StringComparison.Ordinal);
 
         var result = EInvoiceReader.TryRead(text);
 
-        Assert.NotNull(result);
-        Assert.False(result.IsInvoice);
+        Assert.Equal(new InvoiceAnalysis(true, 1234.49m, "2026-12-05", "Beispiel Bürobedarf AG")
+            { MatchedRule = EInvoiceReader.CreditNoteRuleName }, result);
+    }
+
+    [Fact]
+    public void WhenUblInvoiceTypeCodeIsCreditNoteThenItIsListedAsCreditNote()
+    {
+        var text = UblInvoice.Replace("<cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode>",
+            "<cbc:InvoiceTypeCode>381</cbc:InvoiceTypeCode>", StringComparison.Ordinal);
+
+        var result = EInvoiceReader.TryRead(text);
+
+        Assert.True(result!.IsInvoice);
+        Assert.Equal(399.80m, result.Amount);
         Assert.Equal(EInvoiceReader.CreditNoteRuleName, result.MatchedRule);
     }
 
     [Fact]
-    public void WhenUblRootIsCreditNoteThenResultIsNoInvoice()
+    public void WhenUblRootIsCreditNoteThenItIsListedAsCreditNoteWithItsFields()
     {
         const string text = """
             <CreditNote xmlns="urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2"
+                        xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
                         xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
               <cbc:ID>GS-1</cbc:ID>
               <cbc:IssueDate>2026-10-01</cbc:IssueDate>
+              <cac:AccountingSupplierParty><cac:Party><cac:PartyName><cbc:Name>Muster Versand</cbc:Name></cac:PartyName></cac:Party></cac:AccountingSupplierParty>
+              <cac:LegalMonetaryTotal><cbc:PayableAmount currencyID="EUR">25.00</cbc:PayableAmount></cac:LegalMonetaryTotal>
             </CreditNote>
             """;
 
         var result = EInvoiceReader.TryRead(text);
 
-        Assert.False(result!.IsInvoice);
-        Assert.Equal("2026-10-01", result.InvoiceDate);
+        Assert.Equal(new InvoiceAnalysis(true, 25.00m, "2026-10-01", "Muster Versand")
+            { MatchedRule = EInvoiceReader.CreditNoteRuleName }, result);
     }
 
     [Theory]
