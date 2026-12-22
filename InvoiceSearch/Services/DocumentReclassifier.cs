@@ -56,7 +56,7 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
         if (!cache.UpdateClassification(
             document.AccountId, document.Folder, document.Uid, document.AttachmentName,
             analysis.IsInvoice, analysis.Amount, analysis.InvoiceDate, analysis.Issuer, analysis.MatchedRule,
-            analysis.InvoiceNumber))
+            analysis.InvoiceNumber, analysis.IsAmountUncertain))
         {
             return new Result(Outcome.SkippedManual);
         }
@@ -65,6 +65,7 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
         {
             IsInvoice = analysis.IsInvoice,
             InvoiceAmount = analysis.Amount,
+            IsAmountUncertain = analysis.IsAmountUncertain,
             InvoiceDate = analysis.InvoiceDate,
             InvoiceIssuer = analysis.Issuer,
             InvoiceNumber = analysis.InvoiceNumber,

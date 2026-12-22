@@ -29,6 +29,7 @@ public class ClassificationServiceTests
     }
 
     private const string NonInvoiceJson = """{"isInvoice": false, "amount": 42.5, "invoiceDate": "2024-05-01", "issuer": "Telekom"}""";
+    private const string InvoiceText = "Stadtwerke Rechnung, Gesamtbetrag 99,90 EUR";
     private const string InvoiceJson = """{"isInvoice": true, "amount": 99.9, "invoiceDate": "2024-05-02", "issuer": "Stadtwerke"}""";
 
     private static (ClassificationService Service, StubOllamaHandler Handler) Create(string modelJson)
@@ -184,7 +185,7 @@ public class ClassificationServiceTests
     {
         var (service, _) = Create(InvoiceJson);
 
-        var result = await service.AnalyzeDocumentAsync(new ClassificationInput("Stadtwerke Rechnung"), []);
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
 
         Assert.Equal(new InvoiceAnalysis(true, 99.9m, "2024-05-02", "Stadtwerke"), result);
     }
@@ -194,7 +195,7 @@ public class ClassificationServiceTests
     {
         var (service, _) = Create("""{"isInvoice": true, "amount": 99.9, "invoiceDate": "2024-05-02", "issuer": "Stadtwerke", "invoiceNumber": " SW-2024-17 "}""");
 
-        var result = await service.AnalyzeDocumentAsync(new ClassificationInput("Stadtwerke Rechnung"), []);
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
 
         Assert.Equal(new InvoiceAnalysis(true, 99.9m, "2024-05-02", "Stadtwerke", "SW-2024-17"), result);
     }
@@ -207,7 +208,7 @@ public class ClassificationServiceTests
     {
         var (service, _) = Create($$"""{"isInvoice": true, "amount": 99.9, {{numberJson}}, "issuer": "Stadtwerke"}""");
 
-        var result = await service.AnalyzeDocumentAsync(new ClassificationInput("Stadtwerke Rechnung"), []);
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
 
         Assert.Equal(new InvoiceAnalysis(true, 99.9m, null, "Stadtwerke"), result);
     }
@@ -220,7 +221,7 @@ public class ClassificationServiceTests
 
         await service.AnalyzeDocumentAsync(new ClassificationInput("Telekom Rechnung"), rules);
 
-        Assert.Contains("\"invoiceNumber\": \"RE-2024-0815\"", handler.LastPrompt);
+        Assert.Contains("\"invoiceNumber\": \"<invoice number>\"", handler.LastPrompt);
         Assert.Contains("Extract amount, invoiceDate, issuer and invoiceNumber.", handler.LastPrompt);
     }
 
@@ -237,8 +238,8 @@ public class ClassificationServiceTests
     }
 
     [Theory]
-    [InlineData("123.45", 123.45)]
-    [InlineData("123,45", 123.45)]
+    [InlineData("678.45", 678.45)]
+    [InlineData("678,45", 678.45)]
     [InlineData("1.234,56 EUR", 1234.56)]
     [InlineData("€ 1,234.56", 1234.56)]
     [InlineData("1.234.567", 1234567)]
@@ -404,10 +405,10 @@ public class ClassificationServiceTests
         var (service, handler) = Create(InvoiceJson);
 
         var result = await service.AnalyzeDocumentAsync(
-            new ClassificationInput("Stadtwerke Rechnung", EmbeddedEInvoice: "<order xmlns=\"urn:example:order\"/>"), []);
+            new ClassificationInput(InvoiceText, EmbeddedEInvoice: "<order xmlns=\"urn:example:order\"/>"), []);
 
         Assert.Equal(1, handler.CallCount);
-        Assert.Contains("Stadtwerke Rechnung", handler.LastPrompt);
+        Assert.Contains(InvoiceText, handler.LastPrompt);
         Assert.Equal(new InvoiceAnalysis(true, 99.9m, "2024-05-02", "Stadtwerke"), result);
     }
 
@@ -440,5 +441,129 @@ public class ClassificationServiceTests
         await service.AnalyzeDocumentAsync(new ClassificationInput("Stadtwerke Rechnung"), []);
 
         Assert.Contains("day/month/year", handler.LastPrompt);
+    }
+
+    [Fact]
+    public async Task WhenAmountIsNotInDocumentTextThenItIsKeptButMarkedUncertain()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 98.7, "invoiceDate": "2026-11-02", "issuer": "Muster Software GmbH"}""");
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Rechnung Muster Software GmbH vom 02.11.2026, Gesamtbetrag 89,00 EUR"), []);
+
+        Assert.Equal(98.7m, result!.Amount);
+        Assert.True(result.IsAmountUncertain);
+    }
+
+    [Fact]
+    public async Task WhenAmountIsInDocumentTextWithThousandsSeparatorThenItIsCertain()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 1234.56, "invoiceDate": "2026-11-02", "issuer": "Muster Software GmbH"}""");
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Rechnung Muster Software GmbH, Gesamtbetrag 1.234,56 EUR"), []);
+
+        Assert.False(result!.IsAmountUncertain);
+    }
+
+    [Fact]
+    public async Task WhenModelReturnsNoAmountThenNothingIsMarkedUncertain()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": null, "invoiceDate": "2026-11-02", "issuer": "Muster Software GmbH"}""");
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput("Rechnung Muster Software GmbH"), []);
+
+        Assert.Null(result!.Amount);
+        Assert.False(result.IsAmountUncertain);
+    }
+
+    [Fact]
+    public async Task WhenFreeTrialInvoiceIsAnsweredWithZeroThenAmountIsCertain()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 0, "invoiceDate": "2026-11-02", "issuer": "Beispiel Streaming AG"}""");
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(
+            "Beispiel Streaming AG, Rechnung 2026-77, Testphase November: Gesamtbetrag 0,00 EUR. "
+            + "Ab dem 01.12.2026 berechnen wir 12,99 EUR monatlich."), []);
+
+        Assert.Equal(0m, result!.Amount);
+        Assert.False(result.IsAmountUncertain);
+    }
+
+    [Theory]
+    [InlineData("123.45")]
+    [InlineData("0")]
+    [InlineData("0.0")]
+    public async Task WhenStockAmountIsNotInDocumentTextThenItIsDropped(string amountJson)
+    {
+        var (service, _) = Create($$"""{"isInvoice": true, "amount": {{amountJson}}, "invoiceDate": "2026-11-02", "issuer": "Muster Software GmbH"}""");
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Rechnung Muster Software GmbH vom 02.11.2026, Betrag siehe Anlage"), []);
+
+        Assert.True(result!.IsInvoice);
+        Assert.Null(result.Amount);
+        Assert.False(result.IsAmountUncertain);
+        Assert.Equal("Muster Software GmbH", result.Issuer);
+    }
+
+    [Fact]
+    public async Task WhenStockAmountIsInDocumentTextThenItIsKept()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 123.45, "invoiceDate": "2026-11-02", "issuer": "Muster Software GmbH"}""");
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Rechnung Muster Software GmbH, Gesamtbetrag 123,45 EUR"), []);
+
+        Assert.Equal(123.45m, result!.Amount);
+        Assert.False(result.IsAmountUncertain);
+    }
+
+    [Fact]
+    public async Task WhenModelReturnsPromptPlaceholdersThenTheyAreDropped()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": "<total amount as number>", "invoiceDate": "<yyyy-MM-dd>", "issuer": " <issuer name> ", "invoiceNumber": "<invoice number>"}""");
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput("Rechnung ohne lesbare Angaben"), []);
+
+        Assert.Equal(new InvoiceAnalysis(true, null, null, null, null), result);
+    }
+
+    [Fact]
+    public async Task WhenPromptIsBuiltThenItContainsNoRealisticExampleValues()
+    {
+        var (service, handler) = Create(InvoiceJson);
+
+        await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
+
+        Assert.DoesNotContain("123.45", handler.LastPrompt);
+        Assert.DoesNotContain("2024-01-15", handler.LastPrompt);
+        Assert.DoesNotContain("Company Name GmbH", handler.LastPrompt);
+        Assert.DoesNotContain("RE-2024-0815", handler.LastPrompt);
+        Assert.Contains("\"issuer\": \"<issuer name>\"", handler.LastPrompt);
+    }
+
+    [Fact]
+    public async Task WhenPromptIsBuiltThenAmountIsTheChargedTotalNotALaterPrice()
+    {
+        var (service, handler) = Create(InvoiceJson);
+
+        await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
+
+        Assert.Contains("Ignore prices for later periods, recurring or future charges", handler.LastPrompt);
+        Assert.Contains("an invoice over 0.00 has the amount 0", handler.LastPrompt);
+        Assert.Contains("\"amount\" must be written in the document text", handler.LastPrompt);
+    }
+
+    [Fact]
+    public async Task WhenEInvoiceAmountIsNotInVisibleTextThenItIsNotMarkedUncertain()
+    {
+        var (service, _) = Create(NonInvoiceJson);
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Sichtbare Rechnung ohne Betrag", EmbeddedEInvoice: EInvoiceReaderTests.CiiInvoice), []);
+
+        Assert.Equal(1234.49m, result!.Amount);
+        Assert.False(result.IsAmountUncertain);
     }
 }

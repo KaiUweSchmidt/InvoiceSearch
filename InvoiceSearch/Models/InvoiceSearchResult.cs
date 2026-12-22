@@ -15,6 +15,13 @@ public sealed record InvoiceSearchResult
     public string Subject { get; init; } = string.Empty;
     public string AttachmentName { get; init; } = string.Empty;
     public decimal? InvoiceAmount { get; init; }
+
+    /// <summary>The model's amount does not occur in the document text; it may be invented.</summary>
+    public bool IsAmountUncertain { get; init; }
+
+    /// <summary>Warning sign appended to an uncertain amount in the overview, empty otherwise.</summary>
+    public string AmountWarning => IsAmountUncertain ? " ⚠" : string.Empty;
+
     public string? InvoiceDate { get; init; }
     public string? InvoiceIssuer { get; init; }
     public string? InvoiceNumber { get; init; }

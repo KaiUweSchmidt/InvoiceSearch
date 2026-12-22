@@ -17,6 +17,7 @@ public sealed record CachedDocument
     public DateTime ReceivedDate { get; init; }
     public string Subject { get; init; } = string.Empty;
     public decimal? InvoiceAmount { get; init; }
+    public bool IsAmountUncertain { get; init; }
     public string? InvoiceDate { get; init; }
     public string? InvoiceIssuer { get; init; }
     public string? InvoiceNumber { get; init; }
@@ -39,6 +40,7 @@ public sealed record CachedDocument
         Subject = Subject,
         AttachmentName = AttachmentName,
         InvoiceAmount = InvoiceAmount,
+        IsAmountUncertain = IsAmountUncertain,
         InvoiceDate = InvoiceDate,
         InvoiceIssuer = InvoiceIssuer,
         InvoiceNumber = InvoiceNumber,

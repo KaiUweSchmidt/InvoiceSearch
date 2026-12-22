@@ -79,6 +79,16 @@ public class MailProcessorTests
     }
 
     [Fact]
+    public async Task WhenClassifierMarksAmountUncertainThenCachedDocumentKeepsTheMark()
+    {
+        var processor = new MailProcessor(new FakeClassifier(_ => s_invoice with { IsAmountUncertain = true }), rules: null);
+
+        var documents = await CollectAsync(processor, [Mail(1, Text("rechnung.txt", "Rechnung Nr. 1"))]);
+
+        Assert.True(Assert.Single(documents).IsAmountUncertain);
+    }
+
+    [Fact]
     public void WhenNumberedNameIsAlreadyTakenThenNextFreeNumberIsUsed()
     {
         var names = MailProcessor.WithUniqueNames(

@@ -47,8 +47,8 @@ public sealed class ClassificationService : IInvoiceClassifier
 
         Respond ONLY with a JSON object, no additional text.
 
-        Format for an invoice:
-        {"isInvoice": true, "amount": 123.45, "invoiceDate": "2024-01-15", "issuer": "Company Name GmbH", "invoiceNumber": "RE-2024-0815"}
+        Format for an invoice (the values in angle brackets are placeholders: replace each with the value from the document text):
+        {"isInvoice": true, "amount": <total amount as number>, "invoiceDate": "<yyyy-MM-dd>", "issuer": "<issuer name>", "invoiceNumber": "<invoice number>"}
 
         Format for a non-invoice:
         {"isInvoice": false, "amount": null, "invoiceDate": null, "issuer": null, "invoiceNumber": null}
@@ -60,7 +60,10 @@ public sealed class ClassificationService : IInvoiceClassifier
           "Belegdatum 09/11/2026" and "09.11.2026" both mean 9 November 2026, so "invoiceDate" is "2026-11-09".
           Read a slash date as month/day/year only in US English documents.
         - "issuer" is the company or person name that issued/sent the invoice.
-        - Use the total/gross amount including tax if available.
+        - "amount" is the total this invoice charges (Rechnungsbetrag, Gesamtbetrag, zu zahlender Betrag), gross including tax if available.
+          Ignore prices for later periods, recurring or future charges, e.g. the regular price after a free trial:
+          an invoice over 0.00 has the amount 0.
+        - "amount" must be written in the document text. Never invent, estimate or calculate it; use null if no total is stated.
         - "invoiceNumber" is the number the issuer assigned to the invoice (Rechnungsnummer, Rechnungs-Nr., Invoice No.),
           copied exactly as a string. Not a customer number, order number or tax ID. Use null if there is none.
         """;
@@ -177,9 +180,7 @@ public sealed class ClassificationService : IInvoiceClassifier
         try
         {
             var analysis = JsonSerializer.Deserialize<InvoiceAnalysis>(StripCodeFence(ollamaResponse.Response));
-            return analysis is null
-                ? null
-                : analysis with { InvoiceDate = InvoiceDateCorrector.Correct(analysis.InvoiceDate, documentText) };
+            return analysis is null ? null : CheckAnswer(analysis, documentText);
         }
         catch (JsonException)
         {
@@ -187,6 +188,38 @@ public sealed class ClassificationService : IInvoiceClassifier
             return null;
         }
     }
+
+    /// <summary>
+    /// Checks the model's answer against the document text: placeholders copied from the prompt are dropped,
+    /// a swapped date is repaired and an amount that does not occur in the text is marked as uncertain.
+    /// An amount that does not occur in the text and is a stock answer (see <see cref="s_stockAmounts"/>) is dropped.
+    /// </summary>
+    private static InvoiceAnalysis CheckAnswer(InvoiceAnalysis analysis, string documentText)
+    {
+        var invoiceDate = DropPlaceholder(analysis.InvoiceDate);
+        var amountFound = analysis.Amount is not { } amount || InvoiceAmountVerifier.OccursIn(amount, documentText);
+        var dropAmount = !amountFound && s_stockAmounts.Contains(analysis.Amount!.Value);
+        return analysis with
+        {
+            Amount = dropAmount ? null : analysis.Amount,
+            InvoiceDate = InvoiceDateCorrector.Correct(invoiceDate, documentText),
+            Issuer = DropPlaceholder(analysis.Issuer),
+            InvoiceNumber = DropPlaceholder(analysis.InvoiceNumber),
+            IsAmountUncertain = !amountFound && !dropAmount
+        };
+    }
+
+    /// <summary>
+    /// Amounts llama3 answers when the document states none: 123.45 from the example of earlier prompt versions
+    /// (still returned with the current prompt) and 0. Without a match in the text they carry no information.
+    /// </summary>
+    private static readonly HashSet<decimal> s_stockAmounts = [123.45m, 0m];
+
+    /// <summary>
+    /// The prompt shows placeholders in angle brackets; a model that finds nothing sometimes returns them unchanged.
+    /// </summary>
+    private static string? DropPlaceholder(string? value)
+        => value?.Trim() is ['<', .., '>'] ? null : value;
 
     /// <summary>
     /// Models sometimes wrap the JSON in a markdown code block despite the JSON format request.

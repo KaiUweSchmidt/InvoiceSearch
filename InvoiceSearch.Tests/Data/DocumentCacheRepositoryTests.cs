@@ -148,6 +148,35 @@ public class DocumentCacheRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void WhenUncertainAmountIsSavedThenItIsLoadedAsUncertain()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { IsAmountUncertain = true });
+
+        Assert.True(Assert.Single(_repo.GetAllCachedResults()).IsAmountUncertain);
+    }
+
+    [Fact]
+    public void WhenDocumentIsSavedAgainWithCertainAmountThenMarkIsRemoved()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { IsAmountUncertain = true });
+        _repo.SaveCachedDocument(CreateDoc());
+
+        Assert.False(Assert.Single(_repo.GetAllCachedResults()).IsAmountUncertain);
+    }
+
+    [Fact]
+    public void WhenReclassificationMarksOrClearsUncertainAmountThenMarkIsStored()
+    {
+        _repo.SaveCachedDocument(CreateDoc());
+
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 500m, null, null, null, null, amountUncertain: true);
+        Assert.True(Assert.Single(_repo.GetAllCachedResults()).IsAmountUncertain);
+
+        _repo.UpdateClassification(1, "INBOX", 1, "invoice.pdf", true, 500m, null, null, null, null);
+        Assert.False(Assert.Single(_repo.GetAllCachedResults()).IsAmountUncertain);
+    }
+
+    [Fact]
     public void WhenUpdateClassificationWithNullsThenFieldsAreCleared()
     {
         _repo.SaveCachedDocument(CreateDoc());
@@ -851,6 +880,8 @@ public class DocumentCacheRepositoryTests : IDisposable
         Assert.NotNull(a.ExportedDate);
         Assert.True(a.ClassifiedManually);
         Assert.Equal("RE-7", a.InvoiceNumber);
+        Assert.Equal(42.5m, a.InvoiceAmount);
+        Assert.False(a.IsAmountUncertain);
         Assert.Equal("Regel", a.MatchedRule);
         Assert.True(b.IsExcluded);
         Assert.Null(b.ExportedDate);

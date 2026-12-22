@@ -17,4 +17,10 @@ public sealed record InvoiceAnalysis(
     /// </summary>
     [JsonIgnore]
     public string? MatchedRule { get; init; }
+
+    /// <summary>
+    /// The model returned an amount that does not occur in the document text; it may be invented.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsAmountUncertain { get; init; }
 }

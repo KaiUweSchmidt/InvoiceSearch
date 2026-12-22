@@ -80,6 +80,18 @@ public class DocumentReclassifierTests : IDisposable
         => _cache.GetAllCachedResults().Single(r => r.Folder == folder);
 
     [Fact]
+    public async Task WhenClassifierMarksAmountUncertainThenMarkIsStoredAndReturned()
+    {
+        var document = Store("Rechnung 4711");
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(true, 123.45m, "2026-01-15", "Stadtwerke") { IsAmountUncertain = true });
+
+        var result = await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.True(result.Updated!.IsAmountUncertain);
+        Assert.True(Stored().IsAmountUncertain);
+    }
+
+    [Fact]
     public async Task WhenClassifierAnswersThenFieldsAreStoredAndReturned()
     {
         var document = Store("Rechnung 4711");

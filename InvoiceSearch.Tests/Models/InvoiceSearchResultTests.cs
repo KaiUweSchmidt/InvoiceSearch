@@ -45,6 +45,21 @@ public class InvoiceSearchResultTests
     }
 
     [Fact]
+    public void WhenAmountIsUncertainThenWarningSignIsShown()
+    {
+        Assert.Equal(" ⚠", new InvoiceSearchResult { InvoiceAmount = 123.45m, IsAmountUncertain = true }.AmountWarning);
+        Assert.Equal(string.Empty, new InvoiceSearchResult { InvoiceAmount = 123.45m }.AmountWarning);
+    }
+
+    [Fact]
+    public void WhenCachedDocumentHasUncertainAmountThenSearchResultKeepsTheMark()
+    {
+        var result = new CachedDocument { InvoiceAmount = 123.45m, IsAmountUncertain = true }.ToSearchResult();
+
+        Assert.True(result.IsAmountUncertain);
+    }
+
+    [Fact]
     public void WhenCreatedWithDefaultsThenStringPropertiesAreEmpty()
     {
         var result = new InvoiceSearchResult();

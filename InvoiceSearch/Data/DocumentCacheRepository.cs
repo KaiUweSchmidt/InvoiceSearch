@@ -49,6 +49,7 @@ public sealed class DocumentCacheRepository : IDisposable
                 ClassifiedManually INTEGER NOT NULL DEFAULT 0,
                 InvoiceNumber TEXT,
                 ContentHash TEXT,
+                AmountUncertain INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (AccountId, Folder, Uid, AttachmentName),
                 FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
             """;
@@ -65,6 +66,7 @@ public sealed class DocumentCacheRepository : IDisposable
         EnsureColumn("CachedDocuments", "ClassifiedManually", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn("CachedDocuments", "InvoiceNumber", "TEXT");
         EnsureColumn("CachedDocuments", "ContentHash", "TEXT");
+        EnsureColumn("CachedDocuments", "AmountUncertain", "INTEGER NOT NULL DEFAULT 0");
         MigrateFolderIntoKey();
         BackfillContentHashes();
 
@@ -191,16 +193,17 @@ public sealed class DocumentCacheRepository : IDisposable
             INSERT INTO CachedDocuments
                 (AccountId, Folder, Uid, AttachmentName, DocumentText, AttachmentData,
                  "From", ReceivedDate, Subject, InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule,
-                 IsInvoice, ClassifiedManually, InvoiceNumber, ContentHash)
+                 IsInvoice, ClassifiedManually, InvoiceNumber, ContentHash, AmountUncertain)
             VALUES
                 (@accountId, @folder, @uid, @attachmentName, @documentText, @attachmentData,
                  @from, @receivedDate, @subject, @amount, @invoiceDate, @issuer, @isExcluded, @exportedDate, @matchedRule,
-                 @isInvoice, @classifiedManually, @invoiceNumber, @contentHash)
+                 @isInvoice, @classifiedManually, @invoiceNumber, @contentHash, @amountUncertain)
             ON CONFLICT(AccountId, Folder, Uid, AttachmentName) DO UPDATE SET
                 DocumentText = @documentText,
                 AttachmentData = @attachmentData,
                 ContentHash = @contentHash,
                 InvoiceAmount = @amount,
+                AmountUncertain = @amountUncertain,
                 InvoiceDate = @invoiceDate,
                 InvoiceIssuer = @issuer,
                 InvoiceNumber = @invoiceNumber,
@@ -226,6 +229,7 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.Parameters.AddWithValue("@classifiedManually", classifiedManually ? 1 : 0);
         cmd.Parameters.AddWithValue("@invoiceNumber", doc.InvoiceNumber ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@contentHash", contentHash ?? (object)DBNull.Value);
+        cmd.Parameters.AddWithValue("@amountUncertain", doc.IsAmountUncertain ? 1 : 0);
         cmd.ExecuteNonQuery();
     }
 
@@ -269,7 +273,7 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.CommandText = """
             SELECT AccountId, Folder, Uid, "From", ReceivedDate, Subject, AttachmentName,
                    InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule,
-                   IsInvoice, ClassifiedManually, InvoiceNumber, ContentHash,
+                   IsInvoice, ClassifiedManually, InvoiceNumber, ContentHash, AmountUncertain,
                    CASE WHEN ContentHash IS NULL THEN 1 ELSE COUNT(*) OVER (PARTITION BY ContentHash) END,
                    CASE WHEN ContentHash IS NULL THEN 1 ELSE ROW_NUMBER() OVER (
                        PARTITION BY ContentHash ORDER BY ReceivedDate, AccountId, Folder, Uid, AttachmentName) END
@@ -300,8 +304,9 @@ public sealed class DocumentCacheRepository : IDisposable
                 ClassifiedManually = reader.GetInt32(14) != 0,
                 InvoiceNumber = reader.IsDBNull(15) ? null : reader.GetString(15),
                 ContentHash = reader.IsDBNull(16) ? null : reader.GetString(16),
-                CopyCount = reader.GetInt32(17),
-                IsDuplicate = reader.GetInt64(18) > 1
+                IsAmountUncertain = reader.GetInt32(17) != 0,
+                CopyCount = reader.GetInt32(18),
+                IsDuplicate = reader.GetInt64(19) > 1
             });
         }
 
@@ -347,12 +352,13 @@ public sealed class DocumentCacheRepository : IDisposable
     /// the document was classified by hand or deleted, possibly by another process since it was read.
     /// </summary>
     public bool UpdateClassification(int accountId, string folder, uint uid, string attachmentName,
-        bool isInvoice, decimal? amount, string? invoiceDate, string? issuer, string? matchedRule, string? invoiceNumber)
+        bool isInvoice, decimal? amount, string? invoiceDate, string? issuer, string? matchedRule, string? invoiceNumber,
+        bool amountUncertain = false)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
             UPDATE CachedDocuments
-            SET IsInvoice = @isInvoice, InvoiceAmount = @amount, InvoiceDate = @invoiceDate,
+            SET IsInvoice = @isInvoice, InvoiceAmount = @amount, AmountUncertain = @amountUncertain, InvoiceDate = @invoiceDate,
                 InvoiceIssuer = @issuer, MatchedRule = @matchedRule, InvoiceNumber = @invoiceNumber
             WHERE AccountId = @accountId AND Folder = @folder AND Uid = @uid AND AttachmentName = @attachmentName
               AND ClassifiedManually = 0
@@ -367,6 +373,7 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.Parameters.AddWithValue("@issuer", issuer ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@matchedRule", matchedRule ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("@invoiceNumber", invoiceNumber ?? (object)DBNull.Value);
+        cmd.Parameters.AddWithValue("@amountUncertain", amountUncertain ? 1 : 0);
         return cmd.ExecuteNonQuery() > 0;
     }
 

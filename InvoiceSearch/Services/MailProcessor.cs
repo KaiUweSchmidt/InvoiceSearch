@@ -231,6 +231,7 @@ public sealed class MailProcessor
         {
             IsInvoice = analysis.IsInvoice,
             InvoiceAmount = analysis.Amount,
+            IsAmountUncertain = analysis.IsAmountUncertain,
             InvoiceDate = analysis.InvoiceDate,
             InvoiceIssuer = analysis.Issuer,
             InvoiceNumber = analysis.InvoiceNumber,
