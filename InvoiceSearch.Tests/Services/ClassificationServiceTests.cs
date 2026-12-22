@@ -189,6 +189,41 @@ public class ClassificationServiceTests
         Assert.Equal(new InvoiceAnalysis(true, 99.9m, "2024-05-02", "Stadtwerke"), result);
     }
 
+    [Fact]
+    public async Task WhenModelReturnsInvoiceNumberThenItIsRead()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 99.9, "invoiceDate": "2024-05-02", "issuer": "Stadtwerke", "invoiceNumber": " SW-2024-17 "}""");
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput("Stadtwerke Rechnung"), []);
+
+        Assert.Equal(new InvoiceAnalysis(true, 99.9m, "2024-05-02", "Stadtwerke", "SW-2024-17"), result);
+    }
+
+    [Theory]
+    [InlineData("\"invoiceNumber\": \"unknown\"")]
+    [InlineData("\"invoiceNumber\": {\"value\": \"RE-1\"}")]
+    [InlineData("\"invoiceNumber\": false")]
+    public async Task WhenInvoiceNumberIsUnusableThenNumberIsNullAndAnalysisSurvives(string numberJson)
+    {
+        var (service, _) = Create($$"""{"isInvoice": true, "amount": 99.9, {{numberJson}}, "issuer": "Stadtwerke"}""");
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput("Stadtwerke Rechnung"), []);
+
+        Assert.Equal(new InvoiceAnalysis(true, 99.9m, null, "Stadtwerke"), result);
+    }
+
+    [Fact]
+    public async Task WhenModelIsAskedThenPromptRequestsInvoiceNumber()
+    {
+        var (service, handler) = Create(InvoiceJson);
+        var rules = new[] { Rule("Telekom", "telekom", ClassificationRuleMatcher.IncludeAction) };
+
+        await service.AnalyzeDocumentAsync(new ClassificationInput("Telekom Rechnung"), rules);
+
+        Assert.Contains("\"invoiceNumber\": \"RE-2024-0815\"", handler.LastPrompt);
+        Assert.Contains("Extract amount, invoiceDate, issuer and invoiceNumber.", handler.LastPrompt);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
@@ -259,7 +294,7 @@ public class ClassificationServiceTests
 
         var result = await service.AnalyzeDocumentAsync(new ClassificationInput(EInvoiceReaderTests.UblInvoice), []);
 
-        Assert.Equal(new InvoiceAnalysis(true, 399.80m, "2026-11-03", "Muster Haustechnik GmbH & Co. KG") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
+        Assert.Equal(new InvoiceAnalysis(true, 399.80m, "2026-11-03", "Muster Haustechnik GmbH & Co. KG", "RE-2026-0815") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
     }
 
     [Fact]
@@ -270,7 +305,7 @@ public class ClassificationServiceTests
         var result = await service.AnalyzeDocumentAsync(new ClassificationInput(EInvoiceReaderTests.CiiInvoice), []);
 
         Assert.Equal(0, handler.CallCount);
-        Assert.Equal(new InvoiceAnalysis(true, 1234.49m, "2026-12-05", "Beispiel Bürobedarf AG") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
+        Assert.Equal(new InvoiceAnalysis(true, 1234.49m, "2026-12-05", "Beispiel Bürobedarf AG", "2026-4711") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
     }
 
     [Fact]

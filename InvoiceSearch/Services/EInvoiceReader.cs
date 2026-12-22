@@ -101,8 +101,9 @@ public static class EInvoiceReader
             ?? Value(party?.Element(s_cac + "PartyName")?.Element(s_cbc + "Name"));
 
         var date = ParseDate(Value(root.Element(s_cbc + "IssueDate")), "yyyy-MM-dd");
+        var number = LenientInvoiceNumberConverter.Normalize(Value(root.Element(s_cbc + "ID")));
 
-        return Result(isCreditNote, amount, date, issuer);
+        return Result(isCreditNote, amount, date, issuer, number);
     }
 
     private static InvoiceAnalysis ReadCii(XElement root)
@@ -110,6 +111,7 @@ public static class EInvoiceReader
         var document = root.Element(s_rsm + "ExchangedDocument");
         var isCreditNote = Value(document?.Element(s_ram + "TypeCode")) == CreditNoteTypeCode;
         var date = ParseDate(Value(document?.Element(s_ram + "IssueDateTime")?.Element(s_udt + "DateTimeString")), "yyyyMMdd");
+        var number = LenientInvoiceNumberConverter.Normalize(Value(document?.Element(s_ram + "ID")));
 
         var transaction = root.Element(s_rsm + "SupplyChainTradeTransaction");
         var issuer = Value(transaction?.Element(s_ram + "ApplicableHeaderTradeAgreement")
@@ -120,11 +122,11 @@ public static class EInvoiceReader
         var amount = ParseAmount(summation?.Element(s_ram + "DuePayableAmount"))
             ?? ParseAmount(summation?.Element(s_ram + "GrandTotalAmount"));
 
-        return Result(isCreditNote, amount, date, issuer);
+        return Result(isCreditNote, amount, date, issuer, number);
     }
 
-    private static InvoiceAnalysis Result(bool isCreditNote, decimal? amount, string? date, string? issuer)
-        => new(true, amount, date, issuer) { MatchedRule = isCreditNote ? CreditNoteRuleName : MatchedRuleName };
+    private static InvoiceAnalysis Result(bool isCreditNote, decimal? amount, string? date, string? issuer, string? number)
+        => new(true, amount, date, issuer, number) { MatchedRule = isCreditNote ? CreditNoteRuleName : MatchedRuleName };
 
     private static string? Value(XElement? element)
     {

@@ -217,6 +217,7 @@ public sealed class MailProcessor
             InvoiceAmount = analysis.Amount,
             InvoiceDate = analysis.InvoiceDate,
             InvoiceIssuer = analysis.Issuer,
+            InvoiceNumber = analysis.InvoiceNumber,
             MatchedRule = analysis.MatchedRule
         };
     }

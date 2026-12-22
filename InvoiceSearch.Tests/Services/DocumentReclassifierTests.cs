@@ -80,19 +80,21 @@ public class DocumentReclassifierTests : IDisposable
     public async Task WhenClassifierAnswersThenFieldsAreStoredAndReturned()
     {
         var document = Store("Rechnung 4711");
-        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(true, 99.5m, "2026-01-15", "Stadtwerke") { MatchedRule = "Strom" });
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(true, 99.5m, "2026-01-15", "Stadtwerke", "SW-2026-1") { MatchedRule = "Strom" });
 
         var result = await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
 
         Assert.Equal(DocumentReclassifier.Outcome.Updated, result.Outcome);
         Assert.True(result.Updated!.IsInvoice);
         Assert.Equal(99.5m, result.Updated.InvoiceAmount);
+        Assert.Equal("SW-2026-1", result.Updated.InvoiceNumber);
         var stored = Stored();
         Assert.True(stored.IsInvoice);
         Assert.Equal(99.5m, stored.InvoiceAmount);
         Assert.Equal("2026-01-15", stored.InvoiceDate);
         Assert.Equal("Stadtwerke", stored.InvoiceIssuer);
         Assert.Equal("Strom", stored.MatchedRule);
+        Assert.Equal("SW-2026-1", stored.InvoiceNumber);
     }
 
     private sealed class UnreachableOllamaHandler : HttpMessageHandler
@@ -116,6 +118,34 @@ public class DocumentReclassifierTests : IDisposable
         Assert.Equal("2026-12-05", stored.InvoiceDate);
         Assert.Equal("Beispiel Bürobedarf AG", stored.InvoiceIssuer);
         Assert.Equal(EInvoiceReader.MatchedRuleName, stored.MatchedRule);
+        Assert.Equal("2026-4711", stored.InvoiceNumber);
+    }
+
+    [Fact]
+    public async Task WhenCachedDocumentHasNoNumberYetThenReclassificationFillsIt()
+    {
+        var document = Store(EInvoiceReaderTests.UblInvoice);
+        Assert.Null(Stored().InvoiceNumber);
+        var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));
+
+        var result = await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Equal("RE-2026-0815", result.Updated!.InvoiceNumber);
+        Assert.Equal("RE-2026-0815", Stored().InvoiceNumber);
+    }
+
+    [Fact]
+    public async Task WhenClassifierFindsNoNumberAnymoreThenStoredNumberIsCleared()
+    {
+        _cache.SaveCachedDocument(new CachedDocument
+        {
+            AccountId = 1, Uid = 5, AttachmentName = "rechnung.pdf", DocumentText = "Rechnung", InvoiceNumber = "ALT-1"
+        });
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(false, null, null, null));
+
+        await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(Stored(), [], default);
+
+        Assert.Null(Stored().InvoiceNumber);
     }
 
     [Fact]

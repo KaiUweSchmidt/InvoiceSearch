@@ -301,6 +301,7 @@ public class MailProcessorTests
         Assert.Equal("2026-11-03", document.InvoiceDate);
         Assert.Equal("Muster Haustechnik GmbH & Co. KG", document.InvoiceIssuer);
         Assert.Equal(EInvoiceReader.MatchedRuleName, document.MatchedRule);
+        Assert.Equal("RE-2026-0815", document.InvoiceNumber);
         Assert.Equal(0, processor.UncheckedAttachments);
     }
 }

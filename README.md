@@ -26,13 +26,13 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 
 ### KI-gestützte Rechnungserkennung
 - Lokale Klassifizierung über [Ollama](https://ollama.com/) mit dem Llama 3-Modell – keine Cloud-Anbindung nötig
-- Erkennung von Rechnungsbetrag, Rechnungsdatum und Rechnungsersteller
+- Erkennung von Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller und Rechnungsnummer. Die Nummer übernimmt die App nur bereinigt (ohne Steuerzeichen, höchstens 64 Zeichen); unbrauchbare Antworten des Modells wie „unbekannt“ bleiben leer
 - Umfangreiche Ausschlussliste (Gehaltsabrechnungen, Versicherungsbescheide, Angebote, Kontoauszüge u. v. m.)
 - Benutzerdefinierte Klassifikationsregeln zur Feinsteuerung der Erkennung (siehe [Klassifikationsregeln](#klassifikationsregeln))
 
 ### E-Rechnungen (XRechnung)
 - XML-Anhänge im Format einer E-Rechnung nach EN 16931 werden ohne KI-Modell gelesen, in beiden Syntaxen: UBL (`Invoice`) und CII (`CrossIndustryInvoice`), erkannt am Namensraum des Wurzelelements
-- Übernommen werden Zahlbetrag (fehlt er, der Bruttobetrag), Rechnungsdatum und Verkäufer als Aussteller. Die Spalte *Regel* zeigt „E-Rechnung“
+- Übernommen werden Zahlbetrag (fehlt er, der Bruttobetrag), Rechnungsdatum, Verkäufer als Aussteller und die Rechnungsnummer (UBL `cbc:ID`, CII `ExchangedDocument/ID`). Die Spalte *Regel* zeigt „E-Rechnung“
 - Gutschriften (UBL `CreditNote` oder Rechnungsart 381) erscheinen ebenfalls in der Übersicht und im Export, damit sie dem Steuerberater vorliegen. Erkennbar sind sie an „E-Rechnung (Gutschrift)“ in der Spalte *Regel*; der Betrag steht wie im Beleg, ohne Minuszeichen
 - Klassifikationsregeln gelten weiter: Ausschließen lehnt auch eine E-Rechnung ab, bei Einschließen steht der Regelname in der Spalte *Regel*
 - Ollama wird für E-Rechnungen nicht gebraucht; das gilt auch für *Neu klassifizieren*, das bereits gespeicherte E-Rechnungen so nachträglich erkennt
@@ -45,7 +45,7 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - **Muster:** Standard ist ein Textteil, Groß-/Kleinschreibung egal (`gehaltsabrechnung` trifft „Ihre Gehaltsabrechnung“). Ein Muster in Schrägstrichen ist ein regulärer Ausdruck, ebenfalls ohne Beachtung der Groß-/Kleinschreibung (`/RE-\d{4}-\d+/`). Ungültige Ausdrücke weist der Dialog beim Speichern zurück.
 - **Geprüft werden** Dokumenttext, Absender, Betreff und Anhangsname.
 - **Ausschließen:** Das Dokument gilt als keine Rechnung, das Modell wird gar nicht erst gefragt.
-- **Einschließen:** Das Dokument gilt als Rechnung; das Modell ermittelt nur noch Betrag, Datum und Aussteller.
+- **Einschließen:** Das Dokument gilt als Rechnung; das Modell ermittelt nur noch Betrag, Datum, Aussteller und Rechnungsnummer.
 - **Vorrang:** Ausschließen geht vor Einschließen. Greift keine Regel, entscheidet das Modell wie bisher; die Regeln stehen dann zusätzlich als Hinweis im Prompt.
 - Welche Regel gegriffen hat, zeigt die Spalte *Regel* in der Übersicht. Bei *Neu klassifizieren* werden die aktuellen Regeln erneut angewendet.
 
@@ -56,6 +56,7 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 
 ### Neuklassifizierung
 - *🔄 Neu klassifizieren* prüft alle gecachten Dokumente erneut mit den aktuellen Klassifikationsregeln und dem Modell, ohne Zugriff auf den Mailserver. Ein zuvor abgelehntes Dokument kann so nach einer Regeländerung zur Rechnung werden und umgekehrt; gelöscht wird dabei nichts
+- So erhalten auch Dokumente, die gespeichert wurden, bevor die App Rechnungsnummern kannte, nachträglich ihre Nummer
 - Von Hand eingeordnete Dokumente (siehe [Verwaltung & Anzeige](#verwaltung--anzeige)) bleiben unverändert
 - Dokumente ohne Text werden übersprungen; ist Ollama nicht erreichbar, bricht die Neuklassifizierung mit einer Fehlermeldung ab
 
@@ -71,7 +72,7 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - Es arbeitet immer nur ein Lauf gleichzeitig, egal ob im Fenster oder per Kommandozeile; ein zweiter bricht mit einer Meldung ab
 
 ### Verwaltung & Anzeige
-- DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Regel, Exportiert
+- DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Rechnungsnummer, Regel, Exportiert
 - Die Übersicht zeigt standardmäßig nur Rechnungen. Mit *Auch Nicht-Rechnungen zeigen* erscheinen alle gecachten Dokumente, dazu die Spalte *Rechnung*
 - Manuelles Einordnen per Kontextmenü (Mehrfachauswahl): *Als Rechnung markieren* / *Als keine Rechnung markieren*. Die Entscheidung bleibt bei *Neu klassifizieren* und bei erneuter Suche erhalten
 - Manuelles Ausschließen/Einschließen einzelner Dokumente vom Export (Mehrfachauswahl), unabhängig davon, ob ein Dokument als Rechnung gilt
