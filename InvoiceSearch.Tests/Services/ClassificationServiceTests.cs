@@ -529,6 +529,49 @@ public class ClassificationServiceTests
         Assert.Equal(new InvoiceAnalysis(true, null, null, null, null), result);
     }
 
+    [Theory]
+    [InlineData("""{"isInvoice": true, "amount": 99.9, "invoiceDate": 20240502, "issuer": 4711, "invoiceNumber": "RE-7"}""")]
+    [InlineData("""{"isInvoice": true, "amount": 99.9, "invoiceDate": {"day": 2}, "issuer": ["Stadtwerke"], "invoiceNumber": "RE-7"}""")]
+    [InlineData("""{"isInvoice": true, "amount": 99.9, "invoiceDate": ["2024-05-02"], "issuer": {"name": "Stadtwerke"}, "invoiceNumber": "RE-7"}""")]
+    public async Task WhenModelReturnsWrongTypesForIssuerAndDateThenTheyAreNullAndAnalysisIsKept(string modelJson)
+    {
+        var (service, _) = Create(modelJson);
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
+
+        Assert.Equal(new InvoiceAnalysis(true, 99.9m, null, null, "RE-7"), result);
+    }
+
+    [Fact]
+    public async Task WhenModelReturnsControlCharactersInIssuerThenTheyAreRemoved()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 99.9, "invoiceDate": "2024-05-02", "issuer": "Stadt\u202Ewerke\n\u0007GmbH"}""");
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
+
+        Assert.Equal("Stadt werke GmbH", result!.Issuer);
+    }
+
+    [Fact]
+    public async Task WhenModelReturnsValidAnswerThenItIsUnchanged()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 99.9, "invoiceDate": "2024-05-02", "issuer": "Stadtwerke", "invoiceNumber": "RE-2024-7"}""");
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
+
+        Assert.Equal(new InvoiceAnalysis(true, 99.9m, "2024-05-02", "Stadtwerke", "RE-2024-7"), result);
+    }
+
+    [Fact]
+    public async Task WhenModelReturnsNoUsableInvoiceDecisionThenResultIsNull()
+    {
+        var (service, _) = Create("""{"isInvoice": "vielleicht", "amount": 99.9, "invoiceDate": "2024-05-02", "issuer": "Stadtwerke"}""");
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
+
+        Assert.Null(result);
+    }
+
     [Fact]
     public async Task WhenPromptIsBuiltThenItContainsNoRealisticExampleValues()
     {
