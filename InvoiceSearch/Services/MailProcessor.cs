@@ -29,12 +29,17 @@ public sealed class MailProcessor
 {
     private readonly IInvoiceClassifier _classifier;
     private readonly IReadOnlyList<ClassificationRule>? _rules;
+    private readonly int _maxAttachmentBytes;
 
-    public MailProcessor(IInvoiceClassifier classifier, IReadOnlyList<ClassificationRule>? rules)
+    public MailProcessor(
+        IInvoiceClassifier classifier,
+        IReadOnlyList<ClassificationRule>? rules,
+        int maxAttachmentBytes = AttachmentTextExtractor.MaxAttachmentBytes)
     {
         ArgumentNullException.ThrowIfNull(classifier);
         _classifier = classifier;
         _rules = rules;
+        _maxAttachmentBytes = maxAttachmentBytes;
     }
 
     /// <summary>
@@ -46,7 +51,7 @@ public sealed class MailProcessor
     public int MailsWithAttachments { get; private set; }
 
     /// <summary>
-    /// Attachments that could not be checked (broken file, unusable classifier answer). They are cached
+    /// Attachments that could not be checked (broken or too large file, unusable classifier answer). They are cached
     /// as non-invoices so that a later reclassification can reach them.
     /// </summary>
     public int UncheckedAttachments { get; private set; }
@@ -84,7 +89,7 @@ public sealed class MailProcessor
                     cancellationToken.ThrowIfCancellationRequested();
                     processed++;
                     progress?.Report($"Analysiere Anhang \"{attachment.FileName}\" ({processed})...");
-                    documents.Add(await ProcessAttachmentAsync(accountId, mail, attachment, cancellationToken));
+                    documents.Add(await ProcessAttachmentAsync(accountId, mail, attachment, progress, cancellationToken));
                 }
 
                 foreach (var document in documents)
@@ -158,7 +163,8 @@ public sealed class MailProcessor
     }
 
     private async Task<CachedDocument> ProcessAttachmentAsync(
-        int accountId, MailToProcess mail, AttachmentSource attachment, CancellationToken cancellationToken)
+        int accountId, MailToProcess mail, AttachmentSource attachment, IProgress<string>? progress,
+        CancellationToken cancellationToken)
     {
         var document = new CachedDocument
         {
@@ -182,9 +188,16 @@ public sealed class MailProcessor
         string text;
         try
         {
-            using var stream = new MemoryStream();
-            await part.Content.DecodeToAsync(stream, cancellationToken);
-            data = stream.ToArray();
+            var decoded = await DecodeLimitedAsync(part.Content, cancellationToken);
+            if (decoded is null)
+            {
+                // Not stored either: the bytes would bloat the cache, and nothing could ever check them.
+                UncheckedAttachments++;
+                progress?.Report($"Anhang \"{attachment.FileName}\" ist größer als {_maxAttachmentBytes / (1024 * 1024)} MB und wird nicht geprüft.");
+                return document;
+            }
+
+            data = decoded;
             text = AttachmentTextExtractor.ExtractText(attachment.FileName, data, part.ContentType.Charset);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -223,5 +236,25 @@ public sealed class MailProcessor
             InvoiceNumber = analysis.InvoiceNumber,
             MatchedRule = analysis.MatchedRule
         };
+    }
+
+    /// <summary>
+    /// Decodes the attachment (base64, quoted-printable) and returns <c>null</c> as soon as it exceeds
+    /// the size limit, so an oversized attachment never sits in memory as a whole decoded copy.
+    /// </summary>
+    private async Task<byte[]?> DecodeLimitedAsync(IMimeContent content, CancellationToken cancellationToken)
+    {
+        await using var decoded = content.Open();
+        using var output = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = await decoded.ReadAsync(buffer, cancellationToken)) > 0)
+        {
+            if (output.Length + read > _maxAttachmentBytes)
+                return null;
+            output.Write(buffer, 0, read);
+        }
+
+        return output.ToArray();
     }
 }

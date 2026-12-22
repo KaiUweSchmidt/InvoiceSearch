@@ -9,6 +9,9 @@ Alle nennenswerten Änderungen für Anwender. Neueste Version oben.
 - **Rechnungsnummer in der Übersicht:** Eine neue, sortierbare Spalte „Rechnungsnummer“ zeigt die Nummer jeder Rechnung. E-Rechnungen liefern sie direkt aus dem XML, bei PDFs ermittelt sie das KI-Modell, sofern es eine findet. Für bereits gespeicherte Dokumente füllt *Neu klassifizieren* die Nummer nach; die vorhandene Datenbank wird beim ersten Start ohne Datenverlust erweitert.
 - **ZUGFeRD und Factur-X:** Steckt in einem PDF das XML einer E-Rechnung (`factur-x.xml`, `zugferd-invoice.xml`, `xrechnung.xml`), übernimmt die App Betrag, Datum, Aussteller und Rechnungsnummer daraus, ohne KI-Modell, auch bei PDFs ohne Textebene. *Neu klassifizieren* erkennt so auch bereits gespeicherte ZUGFeRD-Rechnungen. PDFs ohne eingebettetes XML prüft wie bisher das Modell.
 
+### Sicherheit
+- **Größengrenze für Anhänge:** Anhänge über 50 MB werden nicht mehr geöffnet und nicht in der Datenbank gespeichert, sondern als nicht prüfbar mit Absender, Betreff und Namen abgelegt; die Statuszeile meldet sie. Ein präpariertes PDF, das beim Entpacken riesig wird („Zip-Bombe“), kann die App nicht mehr zum Absturz bringen: Mehr als 256 MB entpackt gilt ebenfalls als nicht prüfbar. Gewöhnliche Rechnungen sind davon nicht betroffen.
+
 ## 1.2.0 (2026-12-16)
 
 ### Neu

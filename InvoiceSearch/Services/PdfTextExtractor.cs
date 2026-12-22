@@ -15,14 +15,21 @@ public static class PdfTextExtractor
         ["factur-x.xml", "zugferd-invoice.xml", "xrechnung.xml"], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Upper limit for the decoded size of all streams of one PDF (page content, fonts, embedded files).
+    /// Real invoices stay far below; a "zip bomb" (a few KB that inflate to GB) is stopped here.
+    /// </summary>
+    public const long MaxDecodedBytes = 256L * 1024 * 1024;
+
+    /// <summary>
     /// Extracts all text from a PDF document.
-    /// Returns an empty string if the PDF contains no text; throws if the PDF is broken.
+    /// Returns an empty string if the PDF contains no text; throws if the PDF is broken or its streams
+    /// decode to more than <see cref="MaxDecodedBytes"/>.
     /// </summary>
     public static string ExtractText(byte[] pdfData)
     {
         ArgumentNullException.ThrowIfNull(pdfData);
 
-        using var document = PdfDocument.Open(pdfData);
+        using var document = Open(pdfData);
         var sb = new StringBuilder();
 
         foreach (var page in document.GetPages())
@@ -36,15 +43,19 @@ public static class PdfTextExtractor
     /// <summary>
     /// Returns the text of the invoice XML embedded in a ZUGFeRD/Factur-X PDF, or <c>null</c> if there is none.
     /// Only the file name decides; whether the XML is a readable e-invoice is up to <see cref="EInvoiceReader"/>.
-    /// Never throws: a broken PDF or embedded file simply yields <c>null</c>.
+    /// Never throws: a broken, oversized or overly compressed PDF or embedded file simply yields <c>null</c>.
     /// </summary>
     public static string? ExtractEmbeddedEInvoice(byte[] pdfData)
     {
         ArgumentNullException.ThrowIfNull(pdfData);
 
+        // The cache may hold attachments stored before the size limit existed.
+        if (pdfData.Length > AttachmentTextExtractor.MaxAttachmentBytes)
+            return null;
+
         try
         {
-            using var document = PdfDocument.Open(pdfData);
+            using var document = Open(pdfData);
             if (!document.Advanced.TryGetEmbeddedFiles(out var files))
                 return null;
 
@@ -64,4 +75,7 @@ public static class PdfTextExtractor
             return null;
         }
     }
+
+    private static PdfDocument Open(byte[] pdfData)
+        => PdfDocument.Open(pdfData, new ParsingOptions { FilterProvider = new LimitedFilterProvider(MaxDecodedBytes) });
 }

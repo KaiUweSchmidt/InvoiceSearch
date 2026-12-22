@@ -8,6 +8,12 @@ namespace InvoiceSearch.Services;
 /// </summary>
 public static class AttachmentTextExtractor
 {
+    /// <summary>
+    /// Larger attachments are neither opened nor stored, but cached as unchecked. Invoices, even with
+    /// attachments, rarely exceed a few MB, and most mail servers reject messages above 25 to 50 MB.
+    /// </summary>
+    public const int MaxAttachmentBytes = 50 * 1024 * 1024;
+
     private static readonly HashSet<string> s_textExtensions = [".txt", ".csv", ".html", ".htm", ".xml"];
     private static readonly Encoding s_strictUtf8 = new UTF8Encoding(false, throwOnInvalidBytes: true);
 

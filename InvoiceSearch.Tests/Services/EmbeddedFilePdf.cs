@@ -11,19 +11,47 @@ namespace InvoiceSearch.Tests.Services;
 internal static class EmbeddedFilePdf
 {
     public static byte[] Create(string visibleText, string embeddedName, byte[] embeddedData, bool compress = true)
-    {
-        var streamData = compress ? Deflate(embeddedData) : embeddedData;
-        var filter = compress ? " /Filter /FlateDecode" : string.Empty;
-        var content = Encoding.ASCII.GetBytes($"BT /F1 12 Tf 50 700 Td ({visibleText}) Tj ET");
+        => Build(
+            string.Empty, ContentOf(visibleText), embeddedName,
+            compress ? " /Filter /FlateDecode" : string.Empty, compress ? Deflate(embeddedData) : embeddedData, embeddedData.Length);
 
+    /// <summary>A PDF whose embedded file is the given Flate data, e.g. a zip bomb.</summary>
+    public static byte[] CreateWithDeflatedEmbeddedFile(string visibleText, string embeddedName, byte[] deflated, long size)
+        => Build(string.Empty, ContentOf(visibleText), embeddedName, " /Filter /FlateDecode", deflated, size);
+
+    /// <summary>A PDF whose page content stream is encoded with the given filter.</summary>
+    public static byte[] CreateWithEncodedContent(string filter, byte[] encodedContent)
+        => Build($"/Filter /{filter}", encodedContent, "anhang.txt", string.Empty, "Anhang"u8.ToArray(), 6);
+
+    public static byte[] ContentOf(string visibleText) => Encoding.ASCII.GetBytes($"BT /F1 12 Tf 50 700 Td ({visibleText}) Tj ET");
+
+    /// <summary>
+    /// <paramref name="size"/> zero bytes, deflated while streaming so that the uncompressed data never sits in memory.
+    /// </summary>
+    public static byte[] DeflatedZeros(long size)
+    {
+        var zeros = new byte[1024 * 1024];
+        using var output = new MemoryStream();
+        using (var zlib = new ZLibStream(output, CompressionLevel.Fastest))
+        {
+            for (var written = 0L; written < size; written += zeros.Length)
+                zlib.Write(zeros, 0, (int)Math.Min(zeros.Length, size - written));
+        }
+
+        return output.ToArray();
+    }
+
+    private static byte[] Build(
+        string contentFilter, byte[] content, string embeddedName, string embeddedFilter, byte[] embeddedStream, long embeddedSize)
+    {
         var objects = new List<byte[]>
         {
             Ascii($"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [({embeddedName}) 4 0 R] >> >> /AF [4 0 R] >>"),
             Ascii("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
             Ascii("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>"),
             Ascii($"<< /Type /Filespec /F ({embeddedName}) /UF ({embeddedName}) /EF << /F 5 0 R >> /AFRelationship /Alternative >>"),
-            Stream($"/Type /EmbeddedFile /Subtype /text#2Fxml /Params << /Size {embeddedData.Length} >>{filter}", streamData),
-            Stream(string.Empty, content),
+            Stream($"/Type /EmbeddedFile /Subtype /text#2Fxml /Params << /Size {embeddedSize} >>{embeddedFilter}", embeddedStream),
+            Stream(contentFilter, content),
             Ascii("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
         };
 
