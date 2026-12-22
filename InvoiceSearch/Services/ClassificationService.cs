@@ -156,14 +156,15 @@ public sealed class ClassificationService : IInvoiceClassifier
         }
 
         promptBuilder.AppendLine();
-        promptBuilder.Append($"Dokumenttext:\n---\n{documentText}\n---");
+        promptBuilder.Append($"Dokumenttext:\n---\n{ShortenForModel(documentText)}\n---");
 
         var request = new OllamaRequest
         {
             Model = _model,
             Prompt = promptBuilder.ToString(),
             Stream = false,
-            Format = "json"
+            Format = "json",
+            Options = new OllamaOptions { ContextLength = ContextWindowTokens }
         };
 
         var json = JsonSerializer.Serialize(request);
@@ -214,6 +215,52 @@ public sealed class ClassificationService : IInvoiceClassifier
     private static readonly HashSet<decimal> s_stockAmounts = [123.45m, 0m];
 
     /// <summary>
+    /// Context window of llama3 in tokens. Requested explicitly because Ollama's default may be smaller and then
+    /// drops the start of the prompt, i.e. the instructions.
+    /// </summary>
+    private const int ContextWindowTokens = 8192;
+
+    /// <summary>
+    /// Maximum number of document characters sent to the model. The instructions take about 1,000 tokens of the
+    /// <see cref="ContextWindowTokens"/>; at 2.5 characters per token (numbers and tables tokenize badly) 12,000
+    /// characters leave room for rules and the answer. Longer texts made Ollama slow up to the HTTP timeout.
+    /// </summary>
+    public const int MaxModelTextLength = 12_000;
+
+    /// <summary>
+    /// Characters kept from the end of a shortened text: the totals are often at the bottom of an invoice.
+    /// The rest of <see cref="MaxModelTextLength"/> is taken from the start (issuer, number, date).
+    /// </summary>
+    public const int ModelTextTailLength = 3_000;
+
+    /// <summary>
+    /// Shortens a document text for the model prompt: keeps the start and the end and replaces the middle with a
+    /// visible marker. Cuts are moved to a nearby line break so that no amount is split. Texts up to
+    /// <see cref="MaxModelTextLength"/> characters are returned unchanged. Only the prompt is shortened; rules and
+    /// the answer check use the full text.
+    /// </summary>
+    public static string ShortenForModel(string documentText)
+    {
+        if (documentText.Length <= MaxModelTextLength)
+            return documentText;
+
+        const int headLength = MaxModelTextLength - ModelTextTailLength;
+        var headEnd = documentText.LastIndexOf('\n', headLength - 1, headLength / 2);
+        if (headEnd < 0)
+            headEnd = AvoidSplitSurrogate(documentText, headLength);
+
+        var tailStart = documentText.Length - ModelTextTailLength;
+        var lineStart = documentText.IndexOf('\n', tailStart, ModelTextTailLength / 2);
+        tailStart = lineStart >= 0 ? lineStart + 1 : AvoidSplitSurrogate(documentText, tailStart);
+
+        var omitted = tailStart - headEnd;
+        return $"{documentText[..headEnd]}\n[... {omitted} characters of the document omitted ...]\n{documentText[tailStart..]}";
+    }
+
+    private static int AvoidSplitSurrogate(string text, int index)
+        => char.IsLowSurrogate(text[index]) ? index - 1 : index;
+
+    /// <summary>
     /// Models sometimes wrap the JSON in a markdown code block despite the JSON format request.
     /// </summary>
     internal static string StripCodeFence(string answer)
@@ -240,6 +287,15 @@ public sealed class ClassificationService : IInvoiceClassifier
 
         [JsonPropertyName("format")]
         public string Format { get; init; } = "json";
+
+        [JsonPropertyName("options")]
+        public required OllamaOptions Options { get; init; }
+    }
+
+    private sealed record OllamaOptions
+    {
+        [JsonPropertyName("num_ctx")]
+        public int ContextLength { get; init; }
     }
 
     private sealed record OllamaResponse(
