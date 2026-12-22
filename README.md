@@ -15,6 +15,7 @@ Eine Windows-Desktop-Anwendung (WPF) zur automatischen Erkennung und Verwaltung 
 - Lässt sich ein Konto nicht durchsuchen (Anmeldung abgelehnt, Server oder Outlook nicht erreichbar), überspringt die Suche es, durchsucht die übrigen Konten und nennt am Ende Konto und Grund; die fehlenden E-Mails holt die nächste Suche nach
 - Einzelne defekte Anhänge (z. B. beschädigte PDF) oder unbrauchbare Antworten des Modells brechen die Suche nicht ab; die Statuszeile meldet am Ende, wie viele Anhänge nicht geprüft werden konnten
 - PDFs ohne Textebene (z. B. Scans) werden nicht klassifiziert, sondern gezählt und in der Statuszeile als „PDF(s) ohne Text übersprungen“ gemeldet; eine Texterkennung (OCR) gibt es nicht
+- **Größengrenzen:** Ein Anhang über **50 MB** (dekodiert) wird weder geöffnet noch gespeichert, sondern als nicht prüfbar mit Absender, Betreff und Namen im Cache abgelegt; die Statuszeile meldet ihn. Öffnen und Export gehen dann nicht, den Anhang findest du über die E-Mail. Die Streams eines PDFs (Seiteninhalt, Schriften, eingebettete Dateien) dürfen zusammen höchstens **256 MB** entpackt ergeben; ein präpariertes PDF, das aus wenigen KB Gigabytes entpackt („Zip-Bombe“), gilt so ebenfalls als nicht prüfbar. Gilt für IMAP und Outlook gleichermaßen
 
 ### Outlook-Profil als Quelle
 - Ein vorhandenes Profil des klassischen Outlook (Outlook 2013 bis Microsoft 365) wird als **ein** Eintrag in der Kontenliste angelegt. Bei jeder Suche werden alle Konten und Datendateien des Profils durchsucht (Exchange/Microsoft 365, IMAP, POP3, PST); ein später in Outlook ergänztes Konto ist automatisch dabei. Öffentliche Exchange-Ordner bleiben außen vor
@@ -52,7 +53,7 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 ### Dokumenten-Cache
 - Alle unterstützten Anhänge werden mit Inhalt und extrahiertem Text lokal in der SQLite-Datenbank gespeichert, auch die, die nicht als Rechnung erkannt wurden (mit „keine Rechnung“ und ggf. der Regel, die gegriffen hat). Nicht prüfbare Anhänge und PDFs ohne Text landen ebenfalls im Cache, damit du sie über den Filter findest und von Hand einordnen kannst
 - Klassifizierungsergebnisse werden persistent gespeichert und beim Start automatisch geladen
-- **Speicherbedarf:** Da jeder Anhang vollständig in `accounts.db` liegt, wächst die Datenbank etwa um die Größe aller unterstützten Anhänge im Postfach. Eine Obergrenze oder automatische Bereinigung gibt es nicht
+- **Speicherbedarf:** Da jeder Anhang vollständig in `accounts.db` liegt, wächst die Datenbank etwa um die Größe aller unterstützten Anhänge im Postfach. Anhänge über 50 MB werden ohne Inhalt gespeichert (siehe Größengrenzen oben); eine automatische Bereinigung gibt es nicht
 
 ### Neuklassifizierung
 - *🔄 Neu klassifizieren* prüft alle gecachten Dokumente erneut mit den aktuellen Klassifikationsregeln und dem Modell, ohne Zugriff auf den Mailserver. Ein zuvor abgelehntes Dokument kann so nach einer Regeländerung zur Rechnung werden und umgekehrt; gelöscht wird dabei nichts
@@ -83,6 +84,7 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 ### Sicherheit
 - Passwörter werden mit DPAPI (Windows Data Protection API) verschlüsselt gespeichert
 - Keine Klartext-Speicherung von Zugangsdaten
+- Anhänge kommen von beliebigen Absendern: Größe und Entpackgröße sind begrenzt (siehe [E-Mail-Anbindung](#e-mail-anbindung-imap)), XML wird ohne DTD und externe Verweise gelesen
 
 ## Voraussetzungen
 
@@ -200,6 +202,7 @@ InvoiceSearch/
 │   ├── OutlookProfiles.cs         # Outlook-Profile aus der Registry
 │   ├── OutlookSearchService.cs    # Suche in einem Outlook-Ordner
 │   ├── OutlookSession.cs          # COM-Zugriff auf Outlook (nur lesend)
+│   ├── LimitedFilterProvider.cs   # Begrenzt die Entpackgröße der PDF-Streams (Zip-Bombe)
 │   ├── PdfTextExtractor.cs        # PDF-Text und eingebettetes ZUGFeRD-XML (PdfPig)
 │   └── WindowPlacementService.cs  # Fensterposition speichern/laden
 ├── AccountDialog.xaml/.cs         # Dialog: Konto anlegen/bearbeiten

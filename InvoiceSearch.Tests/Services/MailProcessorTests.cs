@@ -350,6 +350,88 @@ public class MailProcessorTests
     }
 
     [Fact]
+    public async Task WhenAttachmentExceedsSizeLimitThenItIsCachedUncheckedWithoutDataAndProcessingContinues()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null, maxAttachmentBytes: 1000);
+        var messages = new List<string>();
+        var tooLarge = new byte[1001];
+        Array.Fill(tooLarge, (byte)'R');
+
+        var documents = new List<CachedDocument>();
+        await foreach (var document in processor.ProcessAsync(
+            7, [Mail(1, Binary("riesig.pdf", tooLarge)), Mail(2, Text("b.txt", "Rechnung B"))], new SynchronousProgress(messages.Add)))
+        {
+            documents.Add(document);
+        }
+
+        Assert.Equal(2, documents.Count);
+        Assert.Equal("riesig.pdf", documents[0].AttachmentName);
+        Assert.False(documents[0].IsInvoice);
+        Assert.Empty(documents[0].AttachmentData);
+        Assert.Empty(documents[0].DocumentText);
+        Assert.True(documents[1].IsInvoice);
+        Assert.Equal(1, processor.UncheckedAttachments);
+        Assert.Equal(2u, processor.LastCompletedUid);
+        Assert.Equal("Rechnung B", Assert.Single(classifier.Inputs).DocumentText);
+        Assert.Contains(messages, m => m.Contains("riesig.pdf") && m.Contains("nicht geprüft"));
+    }
+
+    [Fact]
+    public async Task WhenAttachmentIsExactlyAtSizeLimitThenItIsClassified()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null, maxAttachmentBytes: 1000);
+        var content = "Rechnung " + new string('x', 991);
+
+        var document = Assert.Single(await CollectAsync(processor, [Mail(1, Binary("rechnung.txt", Encoding.ASCII.GetBytes(content)))]));
+
+        Assert.True(document.IsInvoice);
+        Assert.Equal(1000, document.AttachmentData.Length);
+        Assert.Equal(content, Assert.Single(classifier.Inputs).DocumentText);
+        Assert.Equal(0, processor.UncheckedAttachments);
+    }
+
+    [Fact]
+    public async Task WhenBase64AttachmentIsLargerEncodedThanLimitThenDecodedSizeCounts()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null, maxAttachmentBytes: 1000);
+        var data = Encoding.ASCII.GetBytes("Rechnung " + new string('x', 991));
+        var encoded = Encoding.ASCII.GetBytes(Convert.ToBase64String(data, Base64FormattingOptions.InsertLineBreaks));
+        var part = new MimePart("text", "plain")
+        {
+            Content = new MimeContent(new MemoryStream(encoded), ContentEncoding.Base64),
+            ContentTransferEncoding = ContentEncoding.Base64
+        };
+
+        var document = Assert.Single(await CollectAsync(processor,
+            [Mail(1, new AttachmentSource("rechnung.txt", _ => Task.FromResult<MimePart?>(part)))]));
+
+        Assert.True(encoded.Length > 1000);
+        Assert.True(document.IsInvoice);
+        Assert.Equal(data, document.AttachmentData);
+    }
+
+    [Fact]
+    public async Task WhenPdfIsZipBombThenItIsCachedUncheckedAndProcessingContinues()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+        var bomb = EmbeddedFilePdf.CreateWithEncodedContent(
+            "FlateDecode", EmbeddedFilePdf.DeflatedZeros(PdfTextExtractor.MaxDecodedBytes + 1024 * 1024));
+
+        var documents = await CollectAsync(processor, [Mail(1, Binary("bombe.pdf", bomb)), Mail(2, Text("b.txt", "Rechnung B"))]);
+
+        Assert.Equal(2, documents.Count);
+        Assert.False(documents[0].IsInvoice);
+        Assert.Equal(bomb, documents[0].AttachmentData);
+        Assert.True(documents[1].IsInvoice);
+        Assert.Equal(1, processor.UncheckedAttachments);
+        Assert.Single(classifier.Inputs);
+    }
+
+    [Fact]
     public async Task WhenXmlAttachmentIsNamedFacturXThenItIsNotTreatedAsEmbedded()
     {
         var classifier = ClassifierByText();
