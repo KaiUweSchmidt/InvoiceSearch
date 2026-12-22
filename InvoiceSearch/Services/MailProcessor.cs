@@ -196,14 +196,17 @@ public sealed class MailProcessor
 
         document = document with { DocumentText = text, AttachmentData = data };
 
-        if (string.IsNullOrWhiteSpace(text) && AttachmentTextExtractor.IsPdf(attachment.FileName))
+        var isPdf = AttachmentTextExtractor.IsPdf(attachment.FileName);
+        var embeddedEInvoice = isPdf ? PdfTextExtractor.ExtractEmbeddedEInvoice(data) : null;
+        if (string.IsNullOrWhiteSpace(text) && isPdf && embeddedEInvoice is null)
         {
             PdfsWithoutText++;
             return document;
         }
 
         var analysis = await ClassifyAsync(
-            _classifier, new ClassificationInput(text, mail.From, mail.Subject, attachment.FileName), _rules, cancellationToken);
+            _classifier, new ClassificationInput(text, mail.From, mail.Subject, attachment.FileName, embeddedEInvoice),
+            _rules, cancellationToken);
 
         if (analysis is null)
         {

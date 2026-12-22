@@ -92,9 +92,9 @@ public sealed class ClassificationService : IInvoiceClassifier
     /// <summary>
     /// Classifies a document. User rules are applied first: a matching Exclude rule rejects the
     /// document without asking the LLM, a matching Include rule forces an invoice and the LLM only
-    /// extracts amount, date, issuer and invoice number. An e-invoice (UBL or CII XML) is read directly instead of asking
-    /// the LLM. Without a matching rule the e-invoice or the LLM decides.
-    /// Returns <c>null</c> if the document text is empty or the response cannot be parsed.
+    /// extracts amount, date, issuer and invoice number. An e-invoice (UBL or CII XML, as document text or embedded in a
+    /// ZUGFeRD/Factur-X PDF) is read directly instead of asking the LLM. Without a matching rule the e-invoice or the LLM decides.
+    /// Returns <c>null</c> if the document text is empty (and no e-invoice is embedded) or the response cannot be parsed.
     /// HTTP errors and timeouts are thrown (<see cref="HttpRequestException"/>, <see cref="TaskCanceledException"/>).
     /// </summary>
     public async Task<InvoiceAnalysis?> AnalyzeDocumentAsync(
@@ -103,14 +103,16 @@ public sealed class ClassificationService : IInvoiceClassifier
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(input);
-        if (string.IsNullOrWhiteSpace(input.DocumentText))
+        var embedded = EInvoiceReader.TryRead(input.EmbeddedEInvoice);
+        if (embedded is null && string.IsNullOrWhiteSpace(input.DocumentText))
             return null;
 
         var matchedRule = ClassificationRuleMatcher.FindMatch(customRules, input);
         if (matchedRule?.Action == ClassificationRuleMatcher.ExcludeAction)
             return new InvoiceAnalysis(false, null, null, null) { MatchedRule = matchedRule.Name };
 
-        var analysis = EInvoiceReader.TryRead(input.DocumentText)
+        var analysis = embedded
+            ?? EInvoiceReader.TryRead(input.DocumentText)
             ?? await QueryModelAsync(input.DocumentText, customRules, forceInvoice: matchedRule is not null, cancellationToken);
 
         if (matchedRule is null)
