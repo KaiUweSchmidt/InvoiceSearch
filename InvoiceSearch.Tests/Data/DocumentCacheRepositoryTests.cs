@@ -992,4 +992,87 @@ public class DocumentCacheRepositoryTests : IDisposable
 
         Assert.Equal(CachedDocument.ComputeContentHash([0x01, 0x02]), Assert.Single(repo.GetAllCachedResults()).ContentHash);
     }
+
+    [Fact]
+    public void WhenTableLacksEmbeddingColumnsThenTheyAreAddedAndRowsAreKept()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        connection.Open();
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.CommandText = """
+                CREATE TABLE EmailAccounts (Id INTEGER PRIMARY KEY AUTOINCREMENT, DisplayName TEXT NOT NULL);
+                INSERT INTO EmailAccounts (Id, DisplayName) VALUES (1, 'Test');
+                CREATE TABLE CachedDocuments (
+                    AccountId INTEGER NOT NULL,
+                    Folder TEXT NOT NULL DEFAULT 'INBOX',
+                    Uid INTEGER NOT NULL,
+                    AttachmentName TEXT NOT NULL,
+                    DocumentText TEXT NOT NULL,
+                    AttachmentData BLOB NOT NULL DEFAULT X'',
+                    "From" TEXT NOT NULL DEFAULT '',
+                    ReceivedDate TEXT NOT NULL DEFAULT '',
+                    Subject TEXT NOT NULL DEFAULT '',
+                    InvoiceAmount REAL,
+                    InvoiceDate TEXT,
+                    InvoiceIssuer TEXT,
+                    IsExcluded INTEGER NOT NULL DEFAULT 0,
+                    ExportedDate TEXT,
+                    MatchedRule TEXT,
+                    IsInvoice INTEGER NOT NULL DEFAULT 1,
+                    ClassifiedManually INTEGER NOT NULL DEFAULT 0,
+                    InvoiceNumber TEXT,
+                    ContentHash TEXT,
+                    AmountUncertain INTEGER NOT NULL DEFAULT 0,
+                    IssuerUncertain INTEGER NOT NULL DEFAULT 0,
+                    InvoiceNumberUncertain INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (AccountId, Folder, Uid, AttachmentName)
+                );
+                INSERT INTO CachedDocuments (AccountId, Uid, AttachmentName, DocumentText, IsInvoice, ClassifiedManually)
+                VALUES (1, 7, 'lohn.pdf', 'Gehaltsnachweis', 0, 1);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        using var repo = new DocumentCacheRepository(connection);
+
+        var decision = Assert.Single(repo.GetManualDecisions());
+        Assert.Equal("Gehaltsnachweis", decision.DocumentText);
+        Assert.False(decision.IsInvoice);
+        Assert.Null(decision.Embedding);
+
+        repo.UpdateEmbedding(1, "INBOX", 7, "lohn.pdf", new DocumentEmbedding("bge-m3", [0.5f, -1f]));
+        var stored = repo.GetEmbedding(1, "INBOX", 7, "lohn.pdf");
+        Assert.Equal("bge-m3", stored!.Model);
+        Assert.Equal([0.5f, -1f], stored.Vector);
+    }
+
+    [Fact]
+    public void WhenDocumentWithEmbeddingIsSavedThenEmbeddingAndModelAreStored()
+    {
+        _repo.SaveCachedDocument(CreateDoc() with { Embedding = [1f, 2f, 3f], EmbeddingModel = "bge-m3" });
+
+        var stored = _repo.GetEmbedding(1, "INBOX", 1, "invoice.pdf");
+
+        Assert.Equal("bge-m3", stored!.Model);
+        Assert.Equal([1f, 2f, 3f], stored.Vector);
+    }
+
+    [Fact]
+    public void WhenDocumentWithoutEmbeddingIsSavedThenGetEmbeddingReturnsNull()
+    {
+        _repo.SaveCachedDocument(CreateDoc());
+
+        Assert.Null(_repo.GetEmbedding(1, "INBOX", 1, "invoice.pdf"));
+    }
+
+    [Fact]
+    public void WhenDocumentsAreClassifiedThenOnlyManualOnesWithTextAreManualDecisions()
+    {
+        _repo.SaveCachedDocument(CreateDoc(1));
+        _repo.SaveCachedDocument(CreateDoc(2) with { ClassifiedManually = true, IsInvoice = false });
+        _repo.SaveCachedDocument(CreateDoc(3) with { ClassifiedManually = true, IsInvoice = false, DocumentText = " " });
+
+        Assert.Equal(2u, Assert.Single(_repo.GetManualDecisions()).Uid);
+    }
 }

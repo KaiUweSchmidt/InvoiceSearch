@@ -15,7 +15,8 @@ public sealed class HeadlessRunner(
     IInvoiceClassifier classifier,
     Func<EmailAccount, IMailAccountSession> openAccount,
     string? savedExportPath,
-    RunLog log)
+    RunLog log,
+    ITextEmbedder? embedder = null)
 {
     private bool _partialFailure;
 
@@ -68,7 +69,7 @@ public sealed class HeadlessRunner(
         }
 
         log.Write($"Suche gestartet, {accountList.Count} Konto/Konten.");
-        var workflow = new SearchWorkflow(accounts, cache, classifier, openAccount);
+        var workflow = new SearchWorkflow(accounts, cache, classifier, openAccount, embedder);
         workflow.DocumentStored += document =>
         {
             if (document.IsInvoice && document.IsInvoiceDateImplausible)
@@ -96,7 +97,7 @@ public sealed class HeadlessRunner(
     private async Task ReclassifyAsync(CancellationToken cancellationToken)
     {
         log.Write("Neuklassifizierung gestartet.");
-        var workflow = new ReclassificationWorkflow(cache, classifier);
+        var workflow = new ReclassificationWorkflow(cache, classifier, embedder);
         await workflow.RunAsync(rules.GetAll(), new SynchronousProgress(log.Write), cancellationToken);
 
         log.Write($"Neuklassifizierung abgeschlossen: {workflow.Updated} Dokument(e) klassifiziert, "

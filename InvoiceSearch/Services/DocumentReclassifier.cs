@@ -5,9 +5,12 @@ namespace InvoiceSearch.Services;
 
 /// <summary>
 /// Classifies an already cached document again from its stored text (and, for PDFs, the XML of a
-/// ZUGFeRD/Factur-X invoice in the stored attachment), without contacting the mail server.
+/// ZUGFeRD/Factur-X invoice in the stored attachment), without contacting the mail server. With
+/// <paramref name="manualDecisions"/> a missing or outdated embedding is computed and stored, and a similar
+/// manual decision is passed to the classifier.
 /// </summary>
-public sealed class DocumentReclassifier(IInvoiceClassifier classifier, DocumentCacheRepository cache)
+public sealed class DocumentReclassifier(
+    IInvoiceClassifier classifier, DocumentCacheRepository cache, ManualDecisionIndex? manualDecisions = null)
 {
     public enum Outcome
     {
@@ -43,16 +46,17 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
         var pdfData = AttachmentTextExtractor.IsPdf(document.AttachmentName)
             ? cache.GetAttachmentData(document.AccountId, document.Folder, document.Uid, document.AttachmentName)
             : null;
-        var documentText = ReadDocumentText(document, pdfData);
+        var (documentText, textChanged) = ReadDocumentText(document, pdfData);
         var embeddedEInvoice = pdfData is { Length: > 0 } ? PdfTextExtractor.ExtractEmbeddedEInvoice(pdfData) : null;
         if (string.IsNullOrWhiteSpace(documentText) && embeddedEInvoice is null)
             return new Result(Outcome.NoText);
 
+        var similar = await FindSimilarDecisionAsync(document, documentText, textChanged, cancellationToken);
         var analysis = await MailProcessor.ClassifyAsync(
             classifier,
             new ClassificationInput(
                 documentText ?? string.Empty, document.From, document.Subject, document.AttachmentName, embeddedEInvoice,
-                document.ReceivedDate),
+                document.ReceivedDate, similar),
             rules, cancellationToken);
 
         if (analysis is null)
@@ -86,15 +90,41 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
     /// cached text of a PDF is only its visible text, so the XML of a ZUGFeRD/Factur-X invoice is read from the
     /// attachment anyway (see <see cref="PdfTextExtractor.ExtractEmbeddedEInvoice"/>).
     /// </summary>
-    private string? ReadDocumentText(InvoiceSearchResult document, byte[]? pdfData)
+    private (string? Text, bool Changed) ReadDocumentText(InvoiceSearchResult document, byte[]? pdfData)
     {
         var cached = cache.GetDocumentText(document.AccountId, document.Folder, document.Uid, document.AttachmentName);
         var extracted = TryExtractPdfText(document.AttachmentName, pdfData);
         if (extracted is null || extracted == cached)
-            return cached;
+            return (cached, false);
 
         cache.UpdateDocumentText(document.AccountId, document.Folder, document.Uid, document.AttachmentName, extracted);
-        return extracted;
+        return (extracted, true);
+    }
+
+    /// <summary>
+    /// Uses the stored embedding if it belongs to the current model and text; otherwise computes and stores it.
+    /// </summary>
+    private async Task<SimilarDecision?> FindSimilarDecisionAsync(
+        InvoiceSearchResult document, string? documentText, bool textChanged, CancellationToken cancellationToken)
+    {
+        if (manualDecisions is null || string.IsNullOrWhiteSpace(documentText))
+            return null;
+
+        var stored = textChanged
+            ? null
+            : cache.GetEmbedding(document.AccountId, document.Folder, document.Uid, document.AttachmentName);
+        var vector = stored?.Model == manualDecisions.Model ? stored.Vector : null;
+        if (vector is null)
+        {
+            vector = await manualDecisions.EmbedAsync(documentText, cancellationToken);
+            if (vector is null)
+                return null;
+
+            cache.UpdateEmbedding(document.AccountId, document.Folder, document.Uid, document.AttachmentName,
+                new DocumentEmbedding(manualDecisions.Model, vector));
+        }
+
+        return manualDecisions.FindSimilar(vector, document.ContentHash);
     }
 
     private static string? TryExtractPdfText(string attachmentName, byte[]? pdfData)
