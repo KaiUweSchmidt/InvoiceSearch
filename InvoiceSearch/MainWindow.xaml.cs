@@ -288,6 +288,8 @@ public partial class MainWindow : Window
             : $"{workflow.Exported} Rechnung(en) exportiert, {failed.Count} fehlgeschlagen.";
         if (workflow.Duplicates > 0)
             StatusText.Text += $" {workflow.Duplicates} Dublette(n) bereits exportierter Rechnungen nur als exportiert markiert.";
+        if (workflow.ForReview.Count > 0)
+            StatusText.Text += $" {workflow.ForReview.Count} Rechnung(en) mit unplausiblem Rechnungsdatum im Ordner \"{AttachmentFileService.ReviewDirectory}\".";
 
         if (failed.Count > 0)
         {

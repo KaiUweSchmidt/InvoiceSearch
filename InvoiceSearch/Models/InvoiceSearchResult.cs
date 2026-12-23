@@ -65,10 +65,13 @@ public sealed record InvoiceSearchResult
     /// An invoice cannot be dated well after the email that brought it; such a date was most likely misread
     /// (e.g. day and month swapped).
     /// </summary>
-    public bool IsInvoiceDateImplausible
-        => DateOnly.TryParseExact(InvoiceDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
-            && ReceivedDate != DateTime.MinValue
-            && date > DateOnly.FromDateTime(ReceivedDate).AddDays(InvoiceDateToleranceDays);
+    public bool IsInvoiceDateImplausible => IsDateImplausible(InvoiceDate, ReceivedDate);
+
+    /// <summary>The check behind <see cref="IsInvoiceDateImplausible"/> for an invoice date (yyyy-MM-dd) and the receipt of its email.</summary>
+    public static bool IsDateImplausible(string? invoiceDate, DateTime receivedDate)
+        => DateOnly.TryParseExact(invoiceDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            && receivedDate != DateTime.MinValue
+            && date > DateOnly.FromDateTime(receivedDate).AddDays(InvoiceDateToleranceDays);
 
     /// <summary>Display text for the invoice date column (dd.MM.yyyy), with a warning sign for an implausible date.</summary>
     public string? InvoiceDateText

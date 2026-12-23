@@ -10,6 +10,8 @@ Alle nennenswerten Änderungen für Anwender. Neueste Version oben.
 - **ZUGFeRD und Factur-X:** Steckt in einem PDF das XML einer E-Rechnung (`factur-x.xml`, `zugferd-invoice.xml`, `xrechnung.xml`), übernimmt die App Betrag, Datum, Aussteller und Rechnungsnummer daraus, ohne KI-Modell, auch bei PDFs ohne Textebene. *Neu klassifizieren* erkennt so auch bereits gespeicherte ZUGFeRD-Rechnungen. PDFs ohne eingebettetes XML prüft wie bisher das Modell.
 - **Dubletten aus mehreren Konten:** Liegt derselbe Anhang in mehreren Konten oder Ordnern, z. B. weil eine Rechnung an zwei Adressen ging, exportiert die App ihn nur noch einmal statt zusätzlich als `… (1).pdf`. Die übrigen Exemplare gelten als exportiert, auch wenn sie erst bei einer späteren Suche auftauchen. Die neue Spalte „Dublette“ kennzeichnet sie, *Dubletten ausblenden* blendet sie aus. Ausschließen und das manuelle Einordnen als Rechnung oder keine Rechnung gelten für alle Exemplare. Die vorhandene Datenbank wird beim ersten Start ohne Datenverlust erweitert.
 
+- **Unplausibles Rechnungsdatum im Export und im Protokoll:** Rechnungen, deren Datum mehr als 7 Tage nach dem Eingang der Mail liegt (in der Übersicht mit ⚠), legt der Export nicht mehr in den Monatsordner des vermutlich falschen Datums, sondern in den Ordner `Zu prüfen` im Ablageort. Dort lassen sie sich prüfen und von Hand einsortieren. Statuszeile und Protokoll des Exports nennen die Anzahl; die Kommandozeile führt jede betroffene Rechnung im Protokoll mit Aussteller, Rechnungsdatum, Mail-Eingang und Dateiname auf, schon bei der Suche.
+
 ### Sicherheit
 - **Größengrenze für Anhänge:** Anhänge über 50 MB werden nicht mehr geöffnet und nicht in der Datenbank gespeichert, sondern als nicht prüfbar mit Absender, Betreff und Namen abgelegt; die Statuszeile meldet sie. Ein präpariertes PDF, das beim Entpacken riesig wird („Zip-Bombe“), kann die App nicht mehr zum Absturz bringen: Mehr als 256 MB entpackt gilt ebenfalls als nicht prüfbar, auch wenn die Bombe im Querverweis-Stream des PDFs steckt. Gewöhnliche Rechnungen sind davon nicht betroffen.
 
@@ -46,6 +48,8 @@ Alle nennenswerten Änderungen für Anwender. Neueste Version oben.
 - Ist Ollama nicht erreichbar, bricht die Suche mit einer Meldung ab. Die betroffenen E-Mails werden bei der nächsten Suche erneut geprüft und gehen nicht mehr verloren.
 - Textanhänge werden mit dem richtigen Zeichensatz gelesen, auch ohne Angabe in der Mail (Umlaute in Latin-1- und Windows-1252-Dateien). PDFs ohne Text (Scans) werden in der Statuszeile gemeldet.
 - Gleichnamige Anhänge einer E-Mail überschreiben sich nicht mehr, der zweite heißt z. B. `Rechnung (2).pdf`.
+
+- **Unplausibles Rechnungsdatum im Export und im Protokoll:** Rechnungen, deren Datum mehr als 7 Tage nach dem Eingang der Mail liegt (in der Übersicht mit ⚠), legt der Export nicht mehr in den Monatsordner des vermutlich falschen Datums, sondern in den Ordner `Zu prüfen` im Ablageort. Dort lassen sie sich prüfen und von Hand einsortieren. Statuszeile und Protokoll des Exports nennen die Anzahl; die Kommandozeile führt jede betroffene Rechnung im Protokoll mit Aussteller, Rechnungsdatum, Mail-Eingang und Dateiname auf, schon bei der Suche.
 
 ### Sicherheit
 - Anhangsnamen werden beim Export und Öffnen bereinigt, sodass keine Datei außerhalb des Zielordners landen kann. Geöffnet werden nur noch PDF- und Textdateien.
