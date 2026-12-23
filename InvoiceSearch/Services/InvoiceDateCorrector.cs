@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using InvoiceSearch.Models;
 
 namespace InvoiceSearch.Services;
 
@@ -26,8 +27,10 @@ public static class InvoiceDateCorrector
     /// <summary>
     /// Returns the swapped date if the document's date reading is known and the given ISO date only
     /// occurs in the text when read the other way round; otherwise returns <paramref name="invoiceDate"/> unchanged.
+    /// If the text does not reveal the reading (e.g. English text with ambiguous dates only), the email's
+    /// <paramref name="receivedDate"/> decides: see <see cref="CorrectByReceipt"/>.
     /// </summary>
-    public static string? Correct(string? invoiceDate, string documentText)
+    public static string? Correct(string? invoiceDate, string documentText, DateTime? receivedDate = null)
     {
         if (!DateOnly.TryParseExact(invoiceDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
             || date.Day > 12 || date.Day == date.Month)
@@ -43,16 +46,40 @@ public static class InvoiceDateCorrector
                 m.Groups[2].Value[0]))
             .ToList();
 
+        var swapped = new DateOnly(date.Year, date.Day, date.Month);
         var dayFirst = DetectDayFirst(tokens, documentText);
         if (dayFirst is null)
-            return invoiceDate;
+            return CorrectByReceipt(invoiceDate, date, swapped, tokens, receivedDate);
 
         var denoted = tokens
             .Select(t => dayFirst.Value ? ToDate(t.Year, t.Second, t.First) : ToDate(t.Year, t.First, t.Second))
             .ToHashSet();
 
-        var swapped = new DateOnly(date.Year, date.Day, date.Month);
         return !denoted.Contains(date) && denoted.Contains(swapped)
+            ? swapped.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : invoiceDate;
+    }
+
+    /// <summary>
+    /// An invoice cannot be dated well after the email that brought it. If the model's date lies more than
+    /// <see cref="InvoiceSearchResult.InvoiceDateToleranceDays"/> days after the receipt (the same limit as the
+    /// warning in the overview) and the text contains the date in the swapped reading, which lies on or before the
+    /// receipt, the swapped reading is taken. A month-first (US) document is never touched here, because its
+    /// reading is known and handled before.
+    /// </summary>
+    private static string? CorrectByReceipt(
+        string? invoiceDate, DateOnly date, DateOnly swapped, List<NumericDate> tokens, DateTime? receivedDate)
+    {
+        if (receivedDate is not { } received || received == DateTime.MinValue)
+            return invoiceDate;
+
+        var receivedDay = DateOnly.FromDateTime(received);
+        var swappedInText = tokens.Any(t => t.Year == date.Year
+            && ((t.First == date.Month && t.Second == date.Day) || (t.First == date.Day && t.Second == date.Month)));
+
+        return swappedInText
+            && date > receivedDay.AddDays(InvoiceSearchResult.InvoiceDateToleranceDays)
+            && swapped <= receivedDay
             ? swapped.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             : invoiceDate;
     }

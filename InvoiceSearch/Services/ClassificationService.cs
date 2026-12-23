@@ -119,7 +119,7 @@ public sealed class ClassificationService : IInvoiceClassifier
 
         var analysis = embedded
             ?? EInvoiceReader.TryRead(input.DocumentText)
-            ?? await QueryModelAsync(input.DocumentText, customRules, forceInvoice: matchedRule is not null, cancellationToken);
+            ?? await QueryModelAsync(input, customRules, forceInvoice: matchedRule is not null, cancellationToken);
 
         if (matchedRule is null)
             return analysis;
@@ -132,11 +132,12 @@ public sealed class ClassificationService : IInvoiceClassifier
     }
 
     private async Task<InvoiceAnalysis?> QueryModelAsync(
-        string documentText,
+        ClassificationInput input,
         IReadOnlyList<ClassificationRule>? customRules,
         bool forceInvoice,
         CancellationToken cancellationToken)
     {
+        var documentText = input.DocumentText;
         var promptBuilder = new StringBuilder(s_systemPrompt);
 
         if (customRules is { Count: > 0 })
@@ -181,7 +182,7 @@ public sealed class ClassificationService : IInvoiceClassifier
         try
         {
             var analysis = JsonSerializer.Deserialize<InvoiceAnalysis>(StripCodeFence(ollamaResponse.Response));
-            return analysis is null ? null : CheckAnswer(analysis, documentText);
+            return analysis is null ? null : CheckAnswer(analysis, documentText, input.ReceivedDate);
         }
         catch (JsonException)
         {
@@ -191,20 +192,24 @@ public sealed class ClassificationService : IInvoiceClassifier
     }
 
     /// <summary>
-    /// Checks the model's answer against the document text: a swapped date is repaired and an amount that does not
-    /// occur in the text is marked as uncertain. An amount that does not occur in the text and is a stock answer
-    /// (see <see cref="s_stockAmounts"/>) is dropped. Types, placeholders and text are already cleaned while reading
-    /// (see the converters of <see cref="InvoiceAnalysis"/>).
+    /// Checks the model's answer against the document text: a swapped date is repaired (with the email's receipt as
+    /// a hint, see <see cref="InvoiceDateCorrector"/>) and an amount, issuer or
+    /// invoice number that does not occur in the text is marked as uncertain. An amount that does not occur in the
+    /// text and is a stock answer (see <see cref="s_stockAmounts"/>) is dropped. Types, placeholders and text are
+    /// already cleaned while reading (see the converters of <see cref="InvoiceAnalysis"/>).
     /// </summary>
-    private static InvoiceAnalysis CheckAnswer(InvoiceAnalysis analysis, string documentText)
+    private static InvoiceAnalysis CheckAnswer(InvoiceAnalysis analysis, string documentText, DateTime? receivedDate)
     {
         var amountFound = analysis.Amount is not { } amount || InvoiceAmountVerifier.OccursIn(amount, documentText);
         var dropAmount = !amountFound && s_stockAmounts.Contains(analysis.Amount!.Value);
         return analysis with
         {
             Amount = dropAmount ? null : analysis.Amount,
-            InvoiceDate = InvoiceDateCorrector.Correct(analysis.InvoiceDate, documentText),
-            IsAmountUncertain = !amountFound && !dropAmount
+            InvoiceDate = InvoiceDateCorrector.Correct(analysis.InvoiceDate, documentText, receivedDate),
+            IsAmountUncertain = !amountFound && !dropAmount,
+            IsIssuerUncertain = analysis.Issuer is { } issuer && !InvoiceFieldVerifier.IssuerOccursIn(issuer, documentText),
+            IsInvoiceNumberUncertain = analysis.InvoiceNumber is { } number
+                && !InvoiceFieldVerifier.InvoiceNumberOccursIn(number, documentText)
         };
     }
 

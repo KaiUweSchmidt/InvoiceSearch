@@ -198,7 +198,7 @@ public class ClassificationServiceTests
     {
         var (service, _) = Create("""{"isInvoice": true, "amount": 99.9, "invoiceDate": "2024-05-02", "issuer": "Stadtwerke", "invoiceNumber": " SW-2024-17 "}""");
 
-        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput($"{InvoiceText}, Rechnungsnummer SW-2024-17"), []);
 
         Assert.Equal(new InvoiceAnalysis(true, 99.9m, "2024-05-02", "Stadtwerke", "SW-2024-17"), result);
     }
@@ -349,7 +349,7 @@ public class ClassificationServiceTests
 
         Assert.Equal(1, handler.CallCount);
         Assert.Contains("urn:example:order", handler.LastPrompt);
-        Assert.Equal(new InvoiceAnalysis(true, 99.9m, "2024-05-02", "Stadtwerke"), result);
+        Assert.Equal(new InvoiceAnalysis(true, 99.9m, "2024-05-02", "Stadtwerke") { IsIssuerUncertain = true }, result);
     }
 
     [Fact]
@@ -434,6 +434,17 @@ public class ClassificationServiceTests
             new ClassificationInput("Rechnung Muster Software GmbH, Belegdatum 09/11/2026, Gesamtbetrag 12,50 EUR inkl. MwSt"), []);
 
         Assert.Equal("2026-11-09", result!.InvoiceDate);
+    }
+
+    [Fact]
+    public async Task WhenEnglishDateIsAmbiguousAndModelDateLiesAfterReceiptThenReadingBeforeReceiptIsTaken()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 80, "invoiceDate": "2026-05-03", "issuer": "Example Trading Ltd"}""");
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Example Trading Ltd, Invoice date: 05/03/2026, Total due 80.00 GBP", ReceivedDate: new DateTime(2026, 3, 15)), []);
+
+        Assert.Equal("2026-03-05", result!.InvoiceDate);
     }
 
     [Fact]
@@ -523,6 +534,71 @@ public class ClassificationServiceTests
     }
 
     [Fact]
+    public async Task WhenIssuerAndNumberAreNotInDocumentTextThenTheyAreKeptButMarkedUncertain()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 89.0, "invoiceDate": "2026-11-02", "issuer": "Erfunden Handels AG", "invoiceNumber": "INV-555"}""");
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Muster Software GmbH, Rechnung RE-2026-0042 vom 02.11.2026, Gesamtbetrag 89,00 EUR"), []);
+
+        Assert.Equal("Erfunden Handels AG", result!.Issuer);
+        Assert.Equal("INV-555", result.InvoiceNumber);
+        Assert.True(result.IsIssuerUncertain);
+        Assert.True(result.IsInvoiceNumberUncertain);
+        Assert.False(result.IsAmountUncertain);
+    }
+
+    [Fact]
+    public async Task WhenIssuerAndNumberAreInDocumentTextWithOtherSpellingThenTheyAreCertain()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 89.0, "invoiceDate": "2026-11-02", "issuer": "Muster Software", "invoiceNumber": "re 2026 0042"}""");
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("MUSTER SOFTWARE GmbH, Rechnung RE-2026-0042 vom 02.11.2026, Gesamtbetrag 89,00 EUR"), []);
+
+        Assert.False(result!.IsIssuerUncertain);
+        Assert.False(result.IsInvoiceNumberUncertain);
+    }
+
+    [Fact]
+    public async Task WhenModelReturnsNoIssuerAndNumberThenNothingIsMarkedUncertain()
+    {
+        var (service, _) = Create("""{"isInvoice": true, "amount": 89.0, "invoiceDate": "2026-11-02", "issuer": null, "invoiceNumber": null}""");
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput("Rechnung, Gesamtbetrag 89,00 EUR"), []);
+
+        Assert.False(result!.IsIssuerUncertain);
+        Assert.False(result.IsInvoiceNumberUncertain);
+    }
+
+    [Fact]
+    public async Task WhenIncludeRuleForcesInvoiceThenModelIssuerIsCheckedToo()
+    {
+        var (service, _) = Create("""{"isInvoice": false, "amount": 89.0, "invoiceDate": "2026-11-02", "issuer": "Erfunden Handels AG", "invoiceNumber": "RE-2026-0042"}""");
+        var rules = new[] { Rule("Muster", "muster software", ClassificationRuleMatcher.IncludeAction) };
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Muster Software GmbH, Rechnung RE-2026-0042, Gesamtbetrag 89,00 EUR"), rules);
+
+        Assert.True(result!.IsInvoice);
+        Assert.True(result.IsIssuerUncertain);
+        Assert.False(result.IsInvoiceNumberUncertain);
+    }
+
+    [Fact]
+    public async Task WhenEInvoiceIssuerAndNumberAreNotInVisibleTextThenTheyAreNotMarkedUncertain()
+    {
+        var (service, _) = Create(NonInvoiceJson);
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Sichtbare Rechnung ohne Angaben", EmbeddedEInvoice: EInvoiceReaderTests.CiiInvoice), []);
+
+        Assert.NotNull(result!.Issuer);
+        Assert.False(result.IsIssuerUncertain);
+        Assert.False(result.IsInvoiceNumberUncertain);
+    }
+
+    [Fact]
     public async Task WhenModelReturnsPromptPlaceholdersThenTheyAreDropped()
     {
         var (service, _) = Create("""{"isInvoice": true, "amount": "<total amount as number>", "invoiceDate": "<yyyy-MM-dd>", "issuer": " <issuer name> ", "invoiceNumber": "<invoice number>"}""");
@@ -540,7 +616,7 @@ public class ClassificationServiceTests
     {
         var (service, _) = Create(modelJson);
 
-        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput($"{InvoiceText}, Rechnung RE-7"), []);
 
         Assert.Equal(new InvoiceAnalysis(true, 99.9m, null, null, "RE-7"), result);
     }
@@ -560,7 +636,7 @@ public class ClassificationServiceTests
     {
         var (service, _) = Create("""{"isInvoice": true, "amount": 99.9, "invoiceDate": "2024-05-02", "issuer": "Stadtwerke", "invoiceNumber": "RE-2024-7"}""");
 
-        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText), []);
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput($"{InvoiceText}, Rechnung RE-2024-7"), []);
 
         Assert.Equal(new InvoiceAnalysis(true, 99.9m, "2024-05-02", "Stadtwerke", "RE-2024-7"), result);
     }

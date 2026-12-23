@@ -47,7 +47,9 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
 
         var analysis = await MailProcessor.ClassifyAsync(
             classifier,
-            new ClassificationInput(documentText ?? string.Empty, document.From, document.Subject, document.AttachmentName, embeddedEInvoice),
+            new ClassificationInput(
+                documentText ?? string.Empty, document.From, document.Subject, document.AttachmentName, embeddedEInvoice,
+                document.ReceivedDate),
             rules, cancellationToken);
 
         if (analysis is null)
@@ -56,7 +58,7 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
         if (!cache.UpdateClassification(
             document.AccountId, document.Folder, document.Uid, document.AttachmentName,
             analysis.IsInvoice, analysis.Amount, analysis.InvoiceDate, analysis.Issuer, analysis.MatchedRule,
-            analysis.InvoiceNumber, analysis.IsAmountUncertain))
+            analysis.InvoiceNumber, analysis.IsAmountUncertain, analysis.IsIssuerUncertain, analysis.IsInvoiceNumberUncertain))
         {
             return new Result(Outcome.SkippedManual);
         }
@@ -68,7 +70,9 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
             IsAmountUncertain = analysis.IsAmountUncertain,
             InvoiceDate = analysis.InvoiceDate,
             InvoiceIssuer = analysis.Issuer,
+            IsIssuerUncertain = analysis.IsIssuerUncertain,
             InvoiceNumber = analysis.InvoiceNumber,
+            IsInvoiceNumberUncertain = analysis.IsInvoiceNumberUncertain,
             MatchedRule = analysis.MatchedRule
         });
     }

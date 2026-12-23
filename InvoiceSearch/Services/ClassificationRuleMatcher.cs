@@ -6,13 +6,15 @@ namespace InvoiceSearch.Services;
 /// <summary>
 /// The texts of a document that classification rules are matched against. <see cref="EmbeddedEInvoice"/> is the
 /// invoice XML embedded in a ZUGFeRD/Factur-X PDF; rules do not see it, only the e-invoice reader does.
+/// <see cref="ReceivedDate"/> is the email's receipt; it helps to read an ambiguous invoice date.
 /// </summary>
 public sealed record ClassificationInput(
     string DocumentText,
     string? From = null,
     string? Subject = null,
     string? AttachmentName = null,
-    string? EmbeddedEInvoice = null);
+    string? EmbeddedEInvoice = null,
+    DateTime? ReceivedDate = null);
 
 /// <summary>
 /// Applies user-defined classification rules deterministically.

@@ -98,6 +98,66 @@ public class InvoiceDateCorrectorTests
         Assert.Equal(invoiceDate, InvoiceDateCorrector.Correct(invoiceDate, GermanSlashInvoice));
     }
 
+    private const string BritishInvoice = """
+        Example Trading Ltd
+        Invoice No. 2026-031
+        Invoice date: 05/03/2026
+        Total due 80.00 GBP
+        """;
+
+    [Fact]
+    public void WhenEnglishDateIsAmbiguousAndOnlySwappedReadingIsBeforeReceiptThenSwappedReadingIsTaken()
+    {
+        Assert.Equal("2026-03-05", InvoiceDateCorrector.Correct("2026-05-03", BritishInvoice, new DateTime(2026, 3, 15, 9, 30, 0)));
+    }
+
+    [Fact]
+    public void WhenEnglishDateIsAmbiguousAndModelDateIsBeforeReceiptThenModelDateIsKept()
+    {
+        Assert.Equal("2026-03-05", InvoiceDateCorrector.Correct("2026-03-05", BritishInvoice, new DateTime(2026, 3, 15)));
+        Assert.Equal("2026-05-03", InvoiceDateCorrector.Correct("2026-05-03", BritishInvoice, new DateTime(2026, 5, 4)));
+    }
+
+    [Fact]
+    public void WhenModelDateIsOnlySlightlyAfterReceiptThenModelDateIsKept()
+    {
+        Assert.Equal("2026-05-03", InvoiceDateCorrector.Correct("2026-05-03", BritishInvoice, new DateTime(2026, 4, 30)));
+    }
+
+    [Fact]
+    public void WhenBothReadingsAreAfterReceiptThenModelDateIsKept()
+    {
+        Assert.Equal("2026-05-03", InvoiceDateCorrector.Correct("2026-05-03", BritishInvoice, new DateTime(2026, 2, 20)));
+    }
+
+    [Fact]
+    public void WhenSwappedReadingDoesNotOccurInTextThenModelDateIsKeptDespiteReceipt()
+    {
+        const string text = "Invoice date: May 3, 2026. Total due 80.00";
+
+        Assert.Equal("2026-05-03", InvoiceDateCorrector.Correct("2026-05-03", text, new DateTime(2026, 3, 15)));
+    }
+
+    [Fact]
+    public void WhenUsDocumentShowsMonthFirstThenReceiptDoesNotChangeTheDate()
+    {
+        const string text = """
+            Example Corp.
+            Invoice Date: 05/03/2026
+            Billing period 04/01/2026 - 04/30/2026
+            Amount due: $120.00
+            """;
+
+        Assert.Equal("2026-05-03", InvoiceDateCorrector.Correct("2026-05-03", text, new DateTime(2026, 3, 15)));
+    }
+
+    [Fact]
+    public void WhenReceiptIsUnknownThenAmbiguousEnglishDateIsKept()
+    {
+        Assert.Equal("2026-05-03", InvoiceDateCorrector.Correct("2026-05-03", BritishInvoice, DateTime.MinValue));
+        Assert.Equal("2026-05-03", InvoiceDateCorrector.Correct("2026-05-03", BritishInvoice));
+    }
+
     [Fact]
     public void WhenDocumentHasConflictingUnambiguousDatesThenModelDateIsKept()
     {
