@@ -40,8 +40,11 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
         if (document.ClassifiedManually)
             return new Result(Outcome.SkippedManual);
 
-        var documentText = cache.GetDocumentText(document.AccountId, document.Folder, document.Uid, document.AttachmentName);
-        var embeddedEInvoice = ReadEmbeddedEInvoice(document);
+        var pdfData = AttachmentTextExtractor.IsPdf(document.AttachmentName)
+            ? cache.GetAttachmentData(document.AccountId, document.Folder, document.Uid, document.AttachmentName)
+            : null;
+        var documentText = ReadDocumentText(document, pdfData);
+        var embeddedEInvoice = pdfData is { Length: > 0 } ? PdfTextExtractor.ExtractEmbeddedEInvoice(pdfData) : null;
         if (string.IsNullOrWhiteSpace(documentText) && embeddedEInvoice is null)
             return new Result(Outcome.NoText);
 
@@ -78,15 +81,36 @@ public sealed class DocumentReclassifier(IInvoiceClassifier classifier, Document
     }
 
     /// <summary>
-    /// The cached text of a PDF is only its visible text, so the XML of a ZUGFeRD/Factur-X invoice is read again
-    /// from the stored attachment; no schema change is needed.
+    /// Returns the cached text; for a PDF the text is extracted again from the stored attachment and replaces the
+    /// cached one if it differs. Older versions cut the cached text off at the first null character, and the
+    /// cached text of a PDF is only its visible text, so the XML of a ZUGFeRD/Factur-X invoice is read from the
+    /// attachment anyway (see <see cref="PdfTextExtractor.ExtractEmbeddedEInvoice"/>).
     /// </summary>
-    private string? ReadEmbeddedEInvoice(InvoiceSearchResult document)
+    private string? ReadDocumentText(InvoiceSearchResult document, byte[]? pdfData)
     {
-        if (!AttachmentTextExtractor.IsPdf(document.AttachmentName))
+        var cached = cache.GetDocumentText(document.AccountId, document.Folder, document.Uid, document.AttachmentName);
+        var extracted = TryExtractPdfText(document.AttachmentName, pdfData);
+        if (extracted is null || extracted == cached)
+            return cached;
+
+        cache.UpdateDocumentText(document.AccountId, document.Folder, document.Uid, document.AttachmentName, extracted);
+        return extracted;
+    }
+
+    private static string? TryExtractPdfText(string attachmentName, byte[]? pdfData)
+    {
+        // The cache may hold attachments stored before the size limit existed.
+        if (pdfData is not { Length: > 0 } || pdfData.Length > AttachmentTextExtractor.MaxAttachmentBytes)
             return null;
 
-        var data = cache.GetAttachmentData(document.AccountId, document.Folder, document.Uid, document.AttachmentName);
-        return data is { Length: > 0 } ? PdfTextExtractor.ExtractEmbeddedEInvoice(data) : null;
+        try
+        {
+            return AttachmentTextExtractor.ExtractText(attachmentName, pdfData, charset: null);
+        }
+        catch (Exception)
+        {
+            // PdfPig throws various exception types for broken documents; the cached text stays.
+            return null;
+        }
     }
 }

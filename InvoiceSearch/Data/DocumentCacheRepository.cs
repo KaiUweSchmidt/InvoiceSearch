@@ -344,6 +344,23 @@ public sealed class DocumentCacheRepository : IDisposable
     }
 
     /// <summary>
+    /// Replaces the document text, e.g. after extracting it again from the stored attachment.
+    /// </summary>
+    public void UpdateDocumentText(int accountId, string folder, uint uid, string attachmentName, string documentText)
+    {
+        ArgumentNullException.ThrowIfNull(documentText);
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = $"UPDATE CachedDocuments SET DocumentText = @documentText WHERE {KeyCondition}";
+        cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
+        cmd.Parameters.AddWithValue("@uid", (long)uid);
+        cmd.Parameters.AddWithValue("@attachmentName", attachmentName);
+        cmd.Parameters.AddWithValue("@documentText", documentText);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
     /// Returns the cached attachment data for export or opening.
     /// </summary>
     public byte[]? GetAttachmentData(int accountId, string folder, uint uid, string attachmentName)

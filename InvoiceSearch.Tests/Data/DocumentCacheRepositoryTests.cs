@@ -108,6 +108,17 @@ public class DocumentCacheRepositoryTests : IDisposable
     }
 
     [Fact]
+    public void WhenDocumentTextIsUpdatedThenNewTextIsReturnedAndClassificationKept()
+    {
+        _repo.SaveCachedDocument(CreateDoc());
+
+        _repo.UpdateDocumentText(1, "INBOX", 1, "invoice.pdf", "Neuer Text");
+
+        Assert.Equal("Neuer Text", _repo.GetDocumentText(1, "INBOX", 1, "invoice.pdf"));
+        Assert.Equal(CreateDoc().InvoiceAmount, Assert.Single(_repo.GetAllCachedResults()).InvoiceAmount);
+    }
+
+    [Fact]
     public void WhenGetDocumentTextCalledForNonExistentThenReturnsNull()
     {
         var text = _repo.GetDocumentText(1, "INBOX", 999, "missing.pdf");
