@@ -71,7 +71,7 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 ### Export
 - Konfigurierbarer Standard-Ablageort für Rechnungen
 - Batch-Export aller nicht ausgeschlossenen, noch nicht exportierten Rechnungen (Dokumente, die keine Rechnung sind, werden nie exportiert)
-- Automatische Gruppierung in Verzeichnisse nach Jahr und Monat des Rechnungsdatums (`<Jahr>\<MM Monat>`, z. B. `2026\01 Januar`); Rechnungen ohne erkennbares Datum landen in `Unbekannt`. Bereits exportierte Dateien werden nicht verschoben.
+- Automatische Gruppierung in Verzeichnisse nach Jahr und Monat des Rechnungsdatums (`<Jahr>\<MM Monat>`, z. B. `2026\01 Januar`); Rechnungen ohne erkennbares Datum landen in `Unbekannt`. Rechnungen mit unplausiblem Rechnungsdatum (mehr als 7 Tage nach dem Eingang der Mail, in der Übersicht mit ⚠) landen nicht im Monatsordner des vermutlich falschen Datums, sondern im Ordner `Zu prüfen` direkt im Ablageort; Statuszeile und Protokoll des Exports nennen sie, die Kommandozeile schon bei der Suche mit Aussteller, Rechnungsdatum, Mail-Eingang und Dateiname. Bereits exportierte Dateien werden nicht verschoben.
 - Dateinamen von Anhängen werden vor dem Speichern bereinigt (keine Pfadanteile, keine ungültigen Zeichen oder reservierten Windows-Namen); bei Namensgleichheit wird ` (1)`, ` (2)` … angehängt
 - Export-Zeitstempel wird pro Dokument gespeichert und in der Übersicht angezeigt
 - Dubletten werden nur einmal exportiert: Derselbe Anhang (gleicher Inhalt, erkannt per SHA-256), z. B. dieselbe Rechnung in zwei Konten, landet nur einmal im Ablageort. Die weiteren Exemplare bekommen das Exportdatum des exportierten, auch wenn sie erst bei einer späteren Suche dazukommen
@@ -82,6 +82,10 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 
 ### Verwaltung & Anzeige
 - DataGrid-Übersicht mit Sortierung: Absender, Eingangsdatum, Betreff, Anhang, Rechnungsbetrag, Rechnungsdatum, Rechnungsersteller, Rechnungsnummer, Regel, Exportiert, Dublette
+- **⚠-Markierungen:** Auffällige Werte stehen in der Übersicht fett mit ⚠, der Tooltip nennt den Grund. Gesetzt werden sie nur bei Rechnungen aus PDFs und Texten, nicht bei E-Rechnungen mit Werten aus dem XML:
+  - *Rechnungsdatum* ⚠: liegt mehr als 7 Tage nach dem Eingang der Mail, vermutlich sind Tag und Monat vertauscht. Der Export legt solche Rechnungen in den Ordner `Zu prüfen`
+  - *Rechnungsbetrag* ⚠: der Betrag steht nicht im Dokumenttext, das Modell hat ihn womöglich erfunden
+  - *Rechnungsersteller* ⚠ und *Rechnungsnummer* ⚠: der Wert steht nicht im Dokumenttext (großzügiger Abgleich, siehe [KI-gestützte Rechnungserkennung](#ki-gestützte-rechnungserkennung))
 - Die Spalte *Dublette* kennzeichnet Anhänge, die mehrfach vorliegen: Das zuerst eingegangene Exemplar ist das „Original“, die übrigen sind „Dublette“, jeweils mit der Zahl der Exemplare. Ausschließen, Einschließen und das manuelle Einordnen gelten immer für alle Exemplare; ein später gefundenes Exemplar übernimmt sie
 - Die Übersicht zeigt standardmäßig nur Rechnungen. Mit *Auch Nicht-Rechnungen zeigen* erscheinen alle gecachten Dokumente, dazu die Spalte *Rechnung*
 - Manuelles Einordnen per Kontextmenü (Mehrfachauswahl): *Als Rechnung markieren* / *Als keine Rechnung markieren*. Die Entscheidung bleibt bei *Neu klassifizieren* und bei erneuter Suche erhalten
