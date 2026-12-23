@@ -97,8 +97,8 @@ public static class EInvoiceReader
             ?? ParseAmount(monetaryTotal?.Element(s_cbc + "TaxInclusiveAmount"));
 
         var party = root.Element(s_cac + "AccountingSupplierParty")?.Element(s_cac + "Party");
-        var issuer = Value(party?.Element(s_cac + "PartyLegalEntity")?.Element(s_cbc + "RegistrationName"))
-            ?? Value(party?.Element(s_cac + "PartyName")?.Element(s_cbc + "Name"));
+        var issuer = Issuer(party?.Element(s_cac + "PartyLegalEntity")?.Element(s_cbc + "RegistrationName"))
+            ?? Issuer(party?.Element(s_cac + "PartyName")?.Element(s_cbc + "Name"));
 
         var date = ParseDate(Value(root.Element(s_cbc + "IssueDate")), "yyyy-MM-dd");
         var number = LenientInvoiceNumberConverter.Normalize(Value(root.Element(s_cbc + "ID")));
@@ -114,7 +114,7 @@ public static class EInvoiceReader
         var number = LenientInvoiceNumberConverter.Normalize(Value(document?.Element(s_ram + "ID")));
 
         var transaction = root.Element(s_rsm + "SupplyChainTradeTransaction");
-        var issuer = Value(transaction?.Element(s_ram + "ApplicableHeaderTradeAgreement")
+        var issuer = Issuer(transaction?.Element(s_ram + "ApplicableHeaderTradeAgreement")
             ?.Element(s_ram + "SellerTradeParty")?.Element(s_ram + "Name"));
 
         var summation = transaction?.Element(s_ram + "ApplicableHeaderTradeSettlement")
@@ -127,6 +127,10 @@ public static class EInvoiceReader
 
     private static InvoiceAnalysis Result(bool isCreditNote, decimal? amount, string? date, string? issuer, string? number)
         => new(true, amount, date, issuer, number) { MatchedRule = isCreditNote ? CreditNoteRuleName : MatchedRuleName };
+
+    // The XML comes from an arbitrary sender, just like the model answer: same cleaning and length limit.
+    private static string? Issuer(XElement? element)
+        => ModelAnswerText.Clean(Value(element), LenientIssuerConverter.MaxLength);
 
     private static string? Value(XElement? element)
     {
