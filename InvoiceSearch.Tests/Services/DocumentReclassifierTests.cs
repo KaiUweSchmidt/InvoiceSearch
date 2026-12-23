@@ -288,6 +288,31 @@ public class DocumentReclassifierTests : IDisposable
     }
 
     [Fact]
+    public async Task WhenCachedPdfTextEndsAtNullCharacterThenFullTextIsClassifiedAndStored()
+    {
+        var pdf = EmbeddedFilePdf.Create(@"Rechnung RE\0002026 Betrag 123,45 EUR", "anhang.txt", "Anhang"u8.ToArray());
+        var document = Store("Rechnung RE", data: pdf);
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(true, 123.45m, null, null));
+
+        await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Contains("Rechnung RE 2026 Betrag 123,45 EUR", Assert.Single(classifier.Inputs).DocumentText);
+        Assert.Contains("Rechnung RE 2026 Betrag 123,45 EUR", _cache.GetDocumentText(1, "INBOX", 5, "rechnung.pdf"));
+    }
+
+    [Fact]
+    public async Task WhenCachedPdfIsBrokenThenCachedTextIsClassifiedAndKept()
+    {
+        var document = Store("Rechnung 4711", data: "kein PDF"u8.ToArray());
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(false, null, null, null));
+
+        await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Equal("Rechnung 4711", Assert.Single(classifier.Inputs).DocumentText);
+        Assert.Equal("Rechnung 4711", _cache.GetDocumentText(1, "INBOX", 5, "rechnung.pdf"));
+    }
+
+    [Fact]
     public async Task WhenDocumentLivesInOtherFolderThenItsTextAndRowAreUsed()
     {
         Store("Text im Posteingang");

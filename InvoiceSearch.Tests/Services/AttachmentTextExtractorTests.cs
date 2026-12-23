@@ -6,6 +6,27 @@ namespace InvoiceSearch.Tests.Services;
 public class AttachmentTextExtractorTests
 {
     [Fact]
+    public void WhenPdfTextContainsNullCharacterThenItBecomesASpace()
+    {
+        var pdf = EmbeddedFilePdf.Create(@"Rechnung RE\0002026 Betrag 123,45 EUR", "anhang.txt", "Anhang"u8.ToArray());
+
+        var text = AttachmentTextExtractor.ExtractText("rechnung.pdf", pdf, null);
+
+        Assert.DoesNotContain('\0', text);
+        Assert.Contains("Rechnung RE 2026 Betrag 123,45 EUR", text);
+    }
+
+    [Fact]
+    public void WhenTextAttachmentContainsControlCharactersThenTheyBecomeSpacesAndLineBreaksStay()
+    {
+        var data = Encoding.UTF8.GetBytes("Rechnung\0RE-1\u0001\u001B\r\n\tBetrag 5 EUR\u007F");
+
+        var text = AttachmentTextExtractor.ExtractText("rechnung.txt", data, "utf-8");
+
+        Assert.Equal("Rechnung RE-1  \r\n\tBetrag 5 EUR ", text);
+    }
+
+    [Fact]
     public void WhenCharsetIsIso88591ThenUmlautsAreDecoded()
     {
         var data = Encoding.Latin1.GetBytes("Größe Äpfel Übermaß");

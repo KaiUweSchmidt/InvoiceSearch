@@ -31,10 +31,30 @@ public static class AttachmentTextExtractor
 
     /// <summary>
     /// Extracts the text of a PDF or decodes a text attachment with the charset of its MIME part.
-    /// Throws if the PDF is broken.
+    /// Throws if the PDF is broken. Control characters are replaced, see <see cref="ReplaceControlCharacters"/>.
     /// </summary>
     public static string ExtractText(string fileName, byte[] data, string? charset)
-        => IsPdf(fileName) ? PdfTextExtractor.ExtractText(data) : DecodeText(data, charset);
+        => ReplaceControlCharacters(IsPdf(fileName) ? PdfTextExtractor.ExtractText(data) : DecodeText(data, charset));
+
+    /// <summary>
+    /// Replaces control characters except line breaks and tabs by spaces. SQLite cuts stored text off at the
+    /// first null character, which PdfPig yields e.g. for hyphens in invoice numbers; the other control
+    /// characters carry no text for the model or the rules either.
+    /// </summary>
+    public static string ReplaceControlCharacters(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (!text.Any(IsReplaced))
+            return text;
+
+        return string.Create(text.Length, text, static (span, source) =>
+        {
+            for (var i = 0; i < source.Length; i++)
+                span[i] = IsReplaced(source[i]) ? ' ' : source[i];
+        });
+    }
+
+    private static bool IsReplaced(char c) => char.IsControl(c) && c is not ('\t' or '\n' or '\r');
 
     /// <summary>
     /// Decodes text with the given charset. If it is missing or unknown (Outlook attachments never have one),
