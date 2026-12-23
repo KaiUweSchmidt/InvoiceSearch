@@ -20,6 +20,11 @@ public static class AttachmentFileService
     /// </summary>
     public const string UnknownDateDirectory = "Unbekannt";
 
+    /// <summary>
+    /// Directory name for invoices with an implausible invoice date, which cannot be sorted into a month.
+    /// </summary>
+    public const string ReviewDirectory = "Zu prüfen";
+
     private const int MaxFileNameLength = 120;
     private const int MaxExtensionLength = 16;
 

@@ -13,6 +13,7 @@ namespace InvoiceSearch.Services;
 public sealed class ExportWorkflow(DocumentCacheRepository cache)
 {
     private readonly List<string> _failures = [];
+    private readonly List<InvoiceSearchResult> _forReview = [];
 
     /// <summary>A document was exported or marked as exported duplicate.</summary>
     public event Action<InvoiceSearchResult>? DocumentExported;
@@ -24,6 +25,12 @@ public sealed class ExportWorkflow(DocumentCacheRepository cache)
 
     /// <summary>Invoices without cached content, which cannot be exported.</summary>
     public int WithoutContent { get; private set; }
+
+    /// <summary>
+    /// Invoices with an implausible invoice date, exported to <see cref="AttachmentFileService.ReviewDirectory"/>
+    /// instead of the month folder of their (probably misread) date.
+    /// </summary>
+    public IReadOnlyList<InvoiceSearchResult> ForReview => _forReview;
 
     /// <summary>File name and reason of each failed export.</summary>
     public IReadOnlyList<string> Failures => _failures;
@@ -63,7 +70,11 @@ public sealed class ExportWorkflow(DocumentCacheRepository cache)
 
             try
             {
-                AttachmentFileService.Export(exportPath, document.InvoiceDate, document.AttachmentName, data);
+                if (document.IsInvoiceDateImplausible)
+                    AttachmentFileService.WriteToDirectory(
+                        Path.Combine(exportPath, AttachmentFileService.ReviewDirectory), document.AttachmentName, data);
+                else
+                    AttachmentFileService.Export(exportPath, document.InvoiceDate, document.AttachmentName, data);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
@@ -75,6 +86,8 @@ public sealed class ExportWorkflow(DocumentCacheRepository cache)
             if (document.ContentHash is not null)
                 exportedContent[document.ContentHash] = exportTime;
             Exported++;
+            if (document.IsInvoiceDateImplausible)
+                _forReview.Add(document);
             DocumentExported?.Invoke(document with { ExportedDate = exportTime });
         }
     }
