@@ -139,6 +139,44 @@ public class RuleSuggestionServiceTests
         Assert.Equal(0, evaluation.ConfirmedInvoiceHits);
     }
 
+    [Fact]
+    public void WhenDocumentTextContainsPatternThenCollateralCountsIt()
+    {
+        var withText = Doc("other@y.example");
+        var docs = new[] { Excluded("a@x.example"), Excluded("a@x.example"), withText };
+
+        var suggestion = Assert.Single(RuleSuggestionService.Suggest(docs, textOf: d => d == withText ? "Kontakt: a@x.example" : null));
+
+        Assert.Equal(1, suggestion.CollateralCount);
+    }
+
+    [Fact]
+    public void WhenConfirmedInvoiceTextContainsPatternThenNoSuggestion()
+    {
+        var confirmed = Doc("other@y.example", manual: true);
+        var docs = new[] { Excluded("a@x.example"), Excluded("a@x.example"), confirmed };
+
+        Assert.Empty(RuleSuggestionService.Suggest(docs, textOf: d => d == confirmed ? "Impressum a@x.example" : null));
+    }
+
+    [Fact]
+    public void WhenDomainIsFreeMailThenOnlyAddressesAreSuggested()
+    {
+        var docs = new[] { Excluded("a@gmail.com"), Excluded("a@gmail.com"), Excluded("b@gmail.com"), Excluded("b@gmail.com") };
+
+        var patterns = RuleSuggestionService.Suggest(docs).Select(s => s.Pattern).ToList();
+
+        Assert.DoesNotContain("@gmail.com", patterns);
+        Assert.Contains("a@gmail.com", patterns);
+    }
+
+    [Fact]
+    public void WhenDomainHitsComeFromOneAddressThenNoDomainSuggestion()
+    {
+        var docs = new[] { Excluded("a@x.example"), Excluded("a@x.example"), Excluded("a@x.example") };
+
+        Assert.DoesNotContain(RuleSuggestionService.Suggest(docs), s => s.Pattern.StartsWith('@'));
+    }
     [Theory]
     [InlineData("Name <a@x.example>", "a@x.example")]
     [InlineData("a@x.example", "a@x.example")]

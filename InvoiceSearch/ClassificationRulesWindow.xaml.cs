@@ -26,7 +26,8 @@ public partial class ClassificationRulesWindow : Window
 
         using var cache = new DocumentCacheRepository();
         SuggestionList.ItemsSource = RuleSuggestionService.Suggest(
-            cache.GetAllCachedResults(), rules, _repository.GetRejectedSuggestions());
+            cache.GetAllCachedResults(), rules, _repository.GetRejectedSuggestions(),
+            d => cache.GetDocumentText(d.AccountId, d.Folder, d.Uid, d.AttachmentName));
     }
 
     private void OnAcceptSuggestionClick(object sender, RoutedEventArgs e)

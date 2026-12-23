@@ -26,19 +26,43 @@ public static partial class RuleSuggestionService
     /// <summary>A pattern must cover at least this many manually excluded documents to be suggested.</summary>
     public const int MinManualCount = 2;
 
+    // A domain rule on a public mail provider would exclude every future mail of unrelated private senders.
+    private static readonly HashSet<string> s_freeMailDomains = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "gmail.com", "googlemail.com", "gmx.de", "gmx.net", "gmx.at", "web.de", "t-online.de", "outlook.com",
+        "outlook.de", "hotmail.com", "hotmail.de", "live.com", "live.de", "yahoo.com", "yahoo.de", "icloud.com",
+        "me.com", "aol.com", "freenet.de", "posteo.de", "mailbox.org", "protonmail.com", "proton.me"
+    };
+
     [GeneratedRegex(@"<([^<>]+)>")]
     private static partial Regex AngleAddress();
 
     /// <summary>
     /// Suggests sender-based Exclude rules. A confirmed invoice (classified manually as invoice, or exported)
     /// that a pattern would hit rules the pattern out; so does an existing Exclude rule that already covers it.
+    /// A rule also matches the document text, so <paramref name="textOf"/> supplies it to count hits as the real
+    /// rule would; without it only sender, subject and attachment name are checked.
+    /// A domain pattern needs at least two distinct sender addresses and is never offered for free mail providers.
     /// </summary>
     public static List<RuleSuggestion> Suggest(
         IReadOnlyCollection<InvoiceSearchResult> documents,
         IEnumerable<ClassificationRule>? existingRules = null,
-        IEnumerable<string>? rejectedPatterns = null)
+        IEnumerable<string>? rejectedPatterns = null,
+        Func<InvoiceSearchResult, string?>? textOf = null)
     {
         ArgumentNullException.ThrowIfNull(documents);
+
+        var texts = new Dictionary<InvoiceSearchResult, string>();
+        string TextFor(InvoiceSearchResult d)
+        {
+            if (textOf is null)
+                return string.Empty;
+            if (!texts.TryGetValue(d, out var text))
+                texts[d] = text = textOf(d) ?? string.Empty;
+            return text;
+        }
+
+        bool Hit(string pattern, InvoiceSearchResult d) => Matches(pattern, d, TextFor(d));
 
         var manual = documents.Where(IsManuallyExcluded).ToList();
         var confirmed = documents.Where(IsConfirmedInvoice).ToList();
@@ -52,13 +76,16 @@ public static partial class RuleSuggestionService
             if (excludeRules.Any(r => string.Equals(r.Pattern, pattern, StringComparison.OrdinalIgnoreCase)))
                 continue;
 
-            var covered = manual.Where(d => Matches(pattern, d)).ToList();
+            var covered = manual.Where(d => Hit(pattern, d)).ToList();
             if (covered.Count < MinManualCount
-                || confirmed.Any(d => Matches(pattern, d))
-                || covered.All(d => excludeRules.Any(r => Matches(r.Pattern, d))))
+                || (IsDomainPattern(pattern)
+                    && (s_freeMailDomains.Contains(pattern[1..])
+                        || covered.Select(d => ExtractAddress(d.From)).Distinct(StringComparer.OrdinalIgnoreCase).Count() < 2))
+                || confirmed.Any(d => Hit(pattern, d))
+                || covered.All(d => excludeRules.Any(r => Hit(r.Pattern, d))))
                 continue;
 
-            suggestions.Add(new RuleSuggestion(pattern, covered.Count, others.Count(d => Matches(pattern, d))));
+            suggestions.Add(new RuleSuggestion(pattern, covered.Count, others.Count(d => Hit(pattern, d))));
         }
 
         // A domain pattern that covers exactly what one address pattern covers adds nothing but reach.
@@ -76,9 +103,20 @@ public static partial class RuleSuggestionService
     /// Holds out each manually excluded document in turn and checks whether suggestions built from the remaining
     /// decisions would have matched it, and whether any such suggestion would have hit a confirmed invoice.
     /// </summary>
-    public static SuggestionEvaluation EvaluateLeaveOneOut(IReadOnlyList<InvoiceSearchResult> documents)
+    public static SuggestionEvaluation EvaluateLeaveOneOut(
+        IReadOnlyList<InvoiceSearchResult> documents, Func<InvoiceSearchResult, string?>? textOf = null)
     {
         ArgumentNullException.ThrowIfNull(documents);
+
+        var cache = new Dictionary<InvoiceSearchResult, string>();
+        string? cachedText(InvoiceSearchResult d)
+        {
+            if (textOf is null)
+                return null;
+            if (!cache.TryGetValue(d, out var text))
+                cache[d] = text = textOf(d) ?? string.Empty;
+            return text;
+        }
 
         var confirmed = documents.Where(IsConfirmedInvoice).ToList();
         int total = 0, covered = 0, hits = 0;
@@ -89,10 +127,10 @@ public static partial class RuleSuggestionService
 
             total++;
             var rest = documents.Where((_, j) => j != i).ToList();
-            var suggestions = Suggest(rest);
-            if (suggestions.Any(s => Matches(s.Pattern, documents[i])))
+            var suggestions = Suggest(rest, textOf: cachedText);
+            if (suggestions.Any(s => Matches(s.Pattern, documents[i], cachedText(documents[i]) ?? string.Empty)))
                 covered++;
-            hits += suggestions.Count(s => confirmed.Any(d => Matches(s.Pattern, d)));
+            hits += suggestions.Count(s => confirmed.Any(d => Matches(s.Pattern, d, cachedText(d) ?? string.Empty)));
         }
 
         return new SuggestionEvaluation(total, covered, hits);
@@ -112,8 +150,8 @@ public static partial class RuleSuggestionService
 
     private static bool IsDomainPattern(string pattern) => pattern.StartsWith('@');
 
-    private static bool Matches(string pattern, InvoiceSearchResult d)
-        => ClassificationRuleMatcher.IsMatch(pattern, new ClassificationInput(string.Empty, d.From, d.Subject, d.AttachmentName));
+    private static bool Matches(string pattern, InvoiceSearchResult d, string text = "")
+        => ClassificationRuleMatcher.IsMatch(pattern, new ClassificationInput(text, d.From, d.Subject, d.AttachmentName));
 
     private static IEnumerable<string> CandidatePatterns(IEnumerable<InvoiceSearchResult> manual)
     {
