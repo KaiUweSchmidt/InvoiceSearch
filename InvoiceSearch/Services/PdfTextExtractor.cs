@@ -80,7 +80,7 @@ public static class PdfTextExtractor
     private static PdfDocument Open(byte[] pdfData)
     {
         var filterProvider = new LimitedFilterProvider(MaxDecodedBytes);
-        XrefStreamGuard.Check(pdfData, filterProvider);
+        XrefStreamGuard.Check(pdfData);
         return PdfDocument.Open(pdfData, new ParsingOptions { FilterProvider = filterProvider });
     }
 }
