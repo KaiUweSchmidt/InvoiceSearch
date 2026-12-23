@@ -79,6 +79,9 @@ public partial class MainWindow : Window
         return parts.Count == 0 ? string.Empty : $" {string.Join(", ", parts)}.";
     }
 
+    private static string SimilaritySummary(bool unavailable)
+        => unavailable ? $" {ManualDecisionIndex.UnavailableMessage(TextEmbeddingService.DefaultModel)}" : string.Empty;
+
     private void AddOrReplaceResult(InvoiceSearchResult result)
     {
         for (var i = 0; i < _results.Count; i++)
@@ -146,7 +149,8 @@ public partial class MainWindow : Window
 
         var workflow = new SearchWorkflow(
             accountRepo, cacheRepo, new ClassificationService(),
-            account => MailAccountSession.Open(account, accountRepo, cacheRepo));
+            account => MailAccountSession.Open(account, accountRepo, cacheRepo),
+            new TextEmbeddingService());
         workflow.DocumentStored += AddOrReplaceResult;
         workflow.FolderInvalidated += RemoveResults;
         workflow.DocumentsRelocated += ApplyRelocations;
@@ -158,7 +162,8 @@ public partial class MainWindow : Window
             SyncResultsWithCache(cacheRepo);
 
             StatusText.Text = $"Suche abgeschlossen – {InvoiceCount} Rechnung(en) gefunden."
-                + SkippedSummary(workflow.UncheckedAttachments, workflow.PdfsWithoutText);
+                + SkippedSummary(workflow.UncheckedAttachments, workflow.PdfsWithoutText)
+                + SimilaritySummary(workflow.SimilarityUnavailable);
 
             if (workflow.MissingFolders.Count > 0)
             {
@@ -221,14 +226,15 @@ public partial class MainWindow : Window
         using var ruleRepo = new ClassificationRuleRepository();
         SyncResultsWithCache(cacheRepo);
 
-        var workflow = new ReclassificationWorkflow(cacheRepo, new ClassificationService());
+        var workflow = new ReclassificationWorkflow(cacheRepo, new ClassificationService(), new TextEmbeddingService());
         workflow.DocumentUpdated += AddOrReplaceResult;
 
         try
         {
             await workflow.RunAsync(ruleRepo.GetAll(), StatusProgress(), _cts.Token);
             StatusText.Text = $"Neuklassifizierung abgeschlossen – {InvoiceCount} Rechnung(en)."
-                + SkippedSummary(workflow.UncheckedDocuments, workflow.WithoutText);
+                + SkippedSummary(workflow.UncheckedDocuments, workflow.WithoutText)
+                + SimilaritySummary(workflow.SimilarityUnavailable);
         }
         catch (OperationCanceledException)
         {

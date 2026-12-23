@@ -117,12 +117,16 @@ public sealed class ClassificationService : IInvoiceClassifier
         if (matchedRule?.Action == ClassificationRuleMatcher.ExcludeAction)
             return new InvoiceAnalysis(false, null, null, null) { MatchedRule = matchedRule.Name };
 
-        var analysis = embedded
-            ?? EInvoiceReader.TryRead(input.DocumentText)
-            ?? await QueryModelAsync(input, customRules, forceInvoice: matchedRule is not null, cancellationToken);
+        var analysis = embedded ?? EInvoiceReader.TryRead(input.DocumentText);
+        if (analysis is not null && matchedRule is null)
+            return analysis;
+
+        analysis ??= await QueryModelAsync(input, customRules, forceInvoice: matchedRule is not null, cancellationToken);
 
         if (matchedRule is null)
-            return analysis;
+            return analysis is not null && input.SimilarDecision is { } similar
+                ? analysis with { MatchedRule = similar.LabelFor(analysis.IsInvoice) }
+                : analysis;
 
         return (analysis ?? new InvoiceAnalysis(true, null, null, null)) with
         {
@@ -154,6 +158,11 @@ public sealed class ClassificationService : IInvoiceClassifier
         {
             promptBuilder.AppendLine();
             promptBuilder.AppendLine("A user-defined rule has confirmed that this document is an invoice. Extract amount, invoiceDate, issuer and invoiceNumber.");
+        }
+        else if (input.SimilarDecision is { } similar)
+        {
+            promptBuilder.AppendLine();
+            promptBuilder.AppendLine(SimilarDecisionHint(similar));
         }
 
         promptBuilder.AppendLine();
@@ -212,6 +221,16 @@ public sealed class ClassificationService : IInvoiceClassifier
                 && !InvoiceFieldVerifier.InvoiceNumberOccursIn(number, documentText)
         };
     }
+
+    /// <summary>
+    /// A hint, not an order: on the reference data of issue #83 taking over the manual decision would have excluded
+    /// invoices whose text is nearly the same as that of a document classified by hand as non-invoice. The
+    /// attachment name of the example stays out of the prompt, it comes from an arbitrary sender.
+    /// </summary>
+    private static string SimilarDecisionHint(SimilarDecision similar) =>
+        $"Hint from the user's own decisions: a document very similar to this one (similarity {similar.Percent} %) "
+        + $"was classified by the user by hand as {(similar.IsInvoice ? "an invoice" : "NOT an invoice")}. "
+        + $"Classify this document the same way unless its text clearly shows that it is {(similar.IsInvoice ? "not an invoice" : "an invoice")}.";
 
     /// <summary>
     /// Amounts llama3 answers when the document states none: 123.45 from the example of earlier prompt versions

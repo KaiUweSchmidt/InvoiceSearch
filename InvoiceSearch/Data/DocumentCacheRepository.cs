@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using InvoiceSearch.Models;
 using Microsoft.Data.Sqlite;
 
@@ -52,6 +53,8 @@ public sealed class DocumentCacheRepository : IDisposable
                 AmountUncertain INTEGER NOT NULL DEFAULT 0,
                 IssuerUncertain INTEGER NOT NULL DEFAULT 0,
                 InvoiceNumberUncertain INTEGER NOT NULL DEFAULT 0,
+                Embedding BLOB,
+                EmbeddingModel TEXT,
                 PRIMARY KEY (AccountId, Folder, Uid, AttachmentName),
                 FOREIGN KEY (AccountId) REFERENCES EmailAccounts(Id) ON DELETE CASCADE
             """;
@@ -71,6 +74,8 @@ public sealed class DocumentCacheRepository : IDisposable
         EnsureColumn("CachedDocuments", "AmountUncertain", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn("CachedDocuments", "IssuerUncertain", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn("CachedDocuments", "InvoiceNumberUncertain", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn("CachedDocuments", "Embedding", "BLOB");
+        EnsureColumn("CachedDocuments", "EmbeddingModel", "TEXT");
         MigrateFolderIntoKey();
         BackfillContentHashes();
 
@@ -198,14 +203,16 @@ public sealed class DocumentCacheRepository : IDisposable
                 (AccountId, Folder, Uid, AttachmentName, DocumentText, AttachmentData,
                  "From", ReceivedDate, Subject, InvoiceAmount, InvoiceDate, InvoiceIssuer, IsExcluded, ExportedDate, MatchedRule,
                  IsInvoice, ClassifiedManually, InvoiceNumber, ContentHash, AmountUncertain, IssuerUncertain,
-                 InvoiceNumberUncertain)
+                 InvoiceNumberUncertain, Embedding, EmbeddingModel)
             VALUES
                 (@accountId, @folder, @uid, @attachmentName, @documentText, @attachmentData,
                  @from, @receivedDate, @subject, @amount, @invoiceDate, @issuer, @isExcluded, @exportedDate, @matchedRule,
                  @isInvoice, @classifiedManually, @invoiceNumber, @contentHash, @amountUncertain, @issuerUncertain,
-                 @invoiceNumberUncertain)
+                 @invoiceNumberUncertain, @embedding, @embeddingModel)
             ON CONFLICT(AccountId, Folder, Uid, AttachmentName) DO UPDATE SET
                 DocumentText = @documentText,
+                Embedding = @embedding,
+                EmbeddingModel = @embeddingModel,
                 AttachmentData = @attachmentData,
                 ContentHash = @contentHash,
                 InvoiceAmount = @amount,
@@ -240,7 +247,82 @@ public sealed class DocumentCacheRepository : IDisposable
         cmd.Parameters.AddWithValue("@amountUncertain", doc.IsAmountUncertain ? 1 : 0);
         cmd.Parameters.AddWithValue("@issuerUncertain", doc.IsIssuerUncertain ? 1 : 0);
         cmd.Parameters.AddWithValue("@invoiceNumberUncertain", doc.IsInvoiceNumberUncertain ? 1 : 0);
+        AddEmbeddingParameters(cmd, doc.Embedding is null ? null : new DocumentEmbedding(doc.EmbeddingModel!, doc.Embedding));
         cmd.ExecuteNonQuery();
+    }
+
+    private static void AddEmbeddingParameters(SqliteCommand cmd, DocumentEmbedding? embedding)
+    {
+        cmd.Parameters.Add("@embedding", SqliteType.Blob).Value =
+            embedding is null ? DBNull.Value : MemoryMarshal.AsBytes(embedding.Vector.AsSpan()).ToArray();
+        cmd.Parameters.AddWithValue("@embeddingModel", embedding?.Model ?? (object)DBNull.Value);
+    }
+
+    private static float[] ReadVector(byte[] blob) => MemoryMarshal.Cast<byte, float>(blob).ToArray();
+
+    /// <summary>
+    /// Returns the stored embedding of a document, or <c>null</c> if it has none.
+    /// </summary>
+    public DocumentEmbedding? GetEmbedding(int accountId, string folder, uint uid, string attachmentName)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = $"SELECT EmbeddingModel, Embedding FROM CachedDocuments WHERE {KeyCondition} AND Embedding IS NOT NULL";
+        AddKeyParameters(cmd, accountId, folder, uid, attachmentName);
+        using var reader = cmd.ExecuteReader();
+        return reader.Read() ? new DocumentEmbedding(reader.GetString(0), ReadVector((byte[])reader.GetValue(1))) : null;
+    }
+
+    /// <summary>
+    /// Stores the embedding of a document's text, replacing one of another model.
+    /// </summary>
+    public void UpdateEmbedding(int accountId, string folder, uint uid, string attachmentName, DocumentEmbedding embedding)
+    {
+        ArgumentNullException.ThrowIfNull(embedding);
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = $"UPDATE CachedDocuments SET Embedding = @embedding, EmbeddingModel = @embeddingModel WHERE {KeyCondition}";
+        AddKeyParameters(cmd, accountId, folder, uid, attachmentName);
+        AddEmbeddingParameters(cmd, embedding);
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Returns the documents classified by hand that have a text, with their stored embedding if any: the decisions
+    /// new documents are compared with.
+    /// </summary>
+    public List<ManualDecision> GetManualDecisions()
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT AccountId, Folder, Uid, AttachmentName, IsInvoice, ContentHash, DocumentText, EmbeddingModel, Embedding
+            FROM CachedDocuments
+            WHERE ClassifiedManually = 1 AND trim(DocumentText) <> ''
+            """;
+
+        var decisions = new List<ManualDecision>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            decisions.Add(new ManualDecision(
+                reader.GetInt32(0),
+                reader.GetString(1),
+                (uint)reader.GetInt64(2),
+                reader.GetString(3),
+                reader.GetInt32(4) != 0,
+                reader.IsDBNull(5) ? null : reader.GetString(5),
+                reader.GetString(6),
+                reader.IsDBNull(8) ? null : new DocumentEmbedding(reader.GetString(7), ReadVector((byte[])reader.GetValue(8)))));
+        }
+
+        return decisions;
+    }
+
+    private static void AddKeyParameters(SqliteCommand cmd, int accountId, string folder, uint uid, string attachmentName)
+    {
+        cmd.Parameters.AddWithValue("@accountId", accountId);
+        cmd.Parameters.AddWithValue("@folder", folder);
+        cmd.Parameters.AddWithValue("@uid", (long)uid);
+        cmd.Parameters.AddWithValue("@attachmentName", attachmentName);
     }
 
     private sealed record CopyDecisions(bool IsExcluded, DateTime? ExportedDate, bool? ManualIsInvoice);

@@ -111,7 +111,8 @@ public abstract class WorkflowFixture : IDisposable
             uint? startAfterUid = null,
             uint? expectedUidValidity = null,
             IProgress<string>? progress = null,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+            [EnumeratorCancellation] CancellationToken cancellationToken = default,
+            ManualDecisionIndex? manualDecisions = null)
         {
             await Task.CompletedTask;
             foreach (var document in documents)

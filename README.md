@@ -67,6 +67,14 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - So erhalten auch Dokumente, die gespeichert wurden, bevor die App Rechnungsnummern kannte, nachträglich ihre Nummer
 - Von Hand eingeordnete Dokumente (siehe [Verwaltung & Anzeige](#verwaltung--anzeige)) bleiben unverändert
 - Dokumente ohne Text werden übersprungen; ist Ollama nicht erreichbar, bricht die Neuklassifizierung mit einer Fehlermeldung ab
+- Fehlende Embeddings (siehe [Ähnlichkeit zu manuellen Entscheidungen](#ähnlichkeit-zu-manuellen-entscheidungen)) berechnet sie nach, auch für die von Hand eingeordneten Dokumente
+
+### Ähnlichkeit zu manuellen Entscheidungen
+- Die App merkt sich zu jedem Dokument ein Embedding seines Texts (ein Zahlenvektor, berechnet von Ollama mit dem Modell `bge-m3`, aus den ersten 8.000 Zeichen) samt Modellname. Ändert sich das Modell, werden die Embeddings neu berechnet
+- Vor dem Modell vergleicht die App ein Dokument mit allen von Hand eingeordneten (Kosinus-Ähnlichkeit). Ähnelt es einem davon zu mindestens 80 %, erfährt das Modell im Prompt, wie du das ähnliche Dokument eingeordnet hast. Die Entscheidung trifft weiter das Modell; die App übernimmt sie nicht selbst, weil das in den Testdaten Rechnungen ausgeschlossen hätte, deren Text einem abgelehnten Dokument fast gleicht
+- Die Spalte *Regel* nennt das Vorbild: „Ähnlich wie „…“ (manuell, 93 %)“, wenn das Modell der Entscheidung folgt, „Abweichend von „…“ (manuell, 93 %)“, wenn nicht. Solche Dokumente lohnt es sich anzusehen und ggf. von Hand einzuordnen
+- **Vorrang:** Klassifikationsregeln und E-Rechnungen gehen vor; für sie wird kein Hinweis erzeugt
+- Ohne `bge-m3` (oder wenn Ollama das Modell nicht liefert) läuft alles wie bisher; Statuszeile bzw. Protokoll weisen darauf hin
 
 ### Export
 - Konfigurierbarer Standard-Ablageort für Rechnungen
@@ -107,6 +115,10 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - [**Ollama**](https://ollama.com/) lokal installiert mit dem Modell `llama3`:
   ```bash
   ollama pull llama3
+  ```
+  Optional für die [Ähnlichkeit zu manuellen Entscheidungen](#ähnlichkeit-zu-manuellen-entscheidungen) das Embedding-Modell `bge-m3`:
+  ```bash
+  ollama pull bge-m3
   ```
 
 ## Bauen & Starten
@@ -173,7 +185,7 @@ Der Exitcode steht danach in der Spalte *Ergebnis der letzten Ausführung*.
 | UI | WPF (XAML + Code-behind) |
 | E-Mail | MailKit (IMAP/SSL), Outlook-Objektmodell (COM, späte Bindung) |
 | PDF-Extraktion | PdfPig |
-| KI-Klassifizierung | Ollama REST API (Llama 3) |
+| KI-Klassifizierung | Ollama REST API (Llama 3, Embeddings mit bge-m3) |
 | Datenbank | SQLite (Microsoft.Data.Sqlite) |
 | Verschlüsselung | DPAPI (System.Security.Cryptography.ProtectedData) |
 
@@ -202,6 +214,8 @@ InvoiceSearch/
 │   ├── CredentialProtector.cs     # DPAPI-Verschlüsselung
 │   ├── EInvoiceReader.cs          # E-Rechnungen (UBL, CII) ohne Modell lesen
 │   ├── ImapTestService.cs         # IMAP-Verbindungstest
+│   ├── ManualDecisionIndex.cs     # Ähnlichkeit zu von Hand eingeordneten Dokumenten
+│   ├── TextEmbeddingService.cs    # Embeddings über Ollama (bge-m3, ITextEmbedder)
 │   ├── MailProcessor.cs           # Verarbeitung geholter E-Mails: Text, Klassifizierung, Fehlerzählung
 │   ├── ExportWorkflow.cs          # Ablauf: offene Rechnungen exportieren
 │   ├── ReclassificationWorkflow.cs  # Ablauf: Cache neu klassifizieren
