@@ -29,6 +29,11 @@ public sealed record CachedDocument
     public bool IsInvoice { get; init; } = true;
     public bool ClassifiedManually { get; init; }
 
+    /// <summary>Embedding of <see cref="DocumentText"/>, <c>null</c> if none was computed.</summary>
+    public float[]? Embedding { get; init; }
+
+    public string? EmbeddingModel { get; init; }
+
     /// <summary>
     /// Converts this cached document to a display DTO for the DataGrid.
     /// </summary>

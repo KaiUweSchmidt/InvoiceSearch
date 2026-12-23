@@ -55,6 +55,7 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - **Ausschließen:** Das Dokument gilt als keine Rechnung, das Modell wird gar nicht erst gefragt.
 - **Einschließen:** Das Dokument gilt als Rechnung; das Modell ermittelt nur noch Betrag, Datum, Aussteller und Rechnungsnummer.
 - **Vorrang:** Ausschließen geht vor Einschließen. Greift keine Regel, entscheidet das Modell wie bisher; die Regeln stehen dann zusätzlich als Hinweis im Prompt.
+- **Vorschläge:** Unter der Regelliste schlägt das Fenster Ausschlussregeln vor, die aus deinen manuellen Entscheidungen folgen: ein Absender (Adresse oder Domain), von dem du mindestens **2** Dokumente von Hand als „keine Rechnung“ eingeordnet hast. Ein Vorschlag fällt weg, sobald er ein von Hand als Rechnung eingeordnetes oder bereits exportiertes Dokument träfe, oder wenn eine Ausschlussregel diese Dokumente schon abdeckt. Geprüft wird wie bei einer echten Regel, also auch im Dokumenttext (eine Adresse im Impressum zählt). Domain-Vorschläge gibt es nur, wenn die Treffer von mindestens zwei verschiedenen Adressen stammen, nie für gängige Freemail-Anbieter (gmail.com, gmx.de, web.de, t-online.de usw.). Die Spalte *Weitere Rechnungen getroffen* zeigt, wie viele derzeit als Rechnung eingestufte (nicht von Hand eingeordnete) Dokumente das Muster zusätzlich träfe. *Übernehmen…* öffnet den Regel-Dialog mit dem Muster zum Prüfen und Speichern, *Verwerfen* blendet den Vorschlag dauerhaft aus (gemerkt in der Tabelle `RejectedRuleSuggestions`). Die Regel gilt erst bei der nächsten Suche bzw. *Neu klassifizieren*.
 - Welche Regel gegriffen hat, zeigt die Spalte *Regel* in der Übersicht. Bei *Neu klassifizieren* werden die aktuellen Regeln erneut angewendet.
 
 ### Dokumenten-Cache
@@ -67,6 +68,14 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - So erhalten auch Dokumente, die gespeichert wurden, bevor die App Rechnungsnummern kannte, nachträglich ihre Nummer
 - Von Hand eingeordnete Dokumente (siehe [Verwaltung & Anzeige](#verwaltung--anzeige)) bleiben unverändert
 - Dokumente ohne Text werden übersprungen; ist Ollama nicht erreichbar, bricht die Neuklassifizierung mit einer Fehlermeldung ab
+- Fehlende Embeddings (siehe [Ähnlichkeit zu manuellen Entscheidungen](#ähnlichkeit-zu-manuellen-entscheidungen)) berechnet sie nach, auch für die von Hand eingeordneten Dokumente
+
+### Ähnlichkeit zu manuellen Entscheidungen
+- Die App merkt sich zu jedem Dokument ein Embedding seines Texts (ein Zahlenvektor, berechnet von Ollama mit dem Modell `bge-m3`, aus den ersten 8.000 Zeichen) samt Modellname. Ändert sich das Modell, werden die Embeddings neu berechnet
+- Vor dem Modell vergleicht die App ein Dokument mit allen von Hand eingeordneten (Kosinus-Ähnlichkeit). Ähnelt es einem davon zu mindestens 80 %, erfährt das Modell im Prompt, wie du das ähnliche Dokument eingeordnet hast. Die Entscheidung trifft weiter das Modell; die App übernimmt sie nicht selbst, weil das in den Testdaten Rechnungen ausgeschlossen hätte, deren Text einem abgelehnten Dokument fast gleicht
+- Die Spalte *Regel* nennt das Vorbild: „Ähnlich wie „…“ (manuell, 93 %)“, wenn das Modell der Entscheidung folgt, „Abweichend von „…“ (manuell, 93 %)“, wenn nicht. Solche Dokumente lohnt es sich anzusehen und ggf. von Hand einzuordnen
+- **Vorrang:** Klassifikationsregeln und E-Rechnungen gehen vor; für sie wird kein Hinweis erzeugt
+- Ohne `bge-m3` (oder wenn Ollama das Modell nicht liefert) läuft alles wie bisher; Statuszeile bzw. Protokoll weisen darauf hin
 
 ### Export
 - Konfigurierbarer Standard-Ablageort für Rechnungen
@@ -107,6 +116,10 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - [**Ollama**](https://ollama.com/) lokal installiert mit dem Modell `llama3`:
   ```bash
   ollama pull llama3
+  ```
+  Optional für die [Ähnlichkeit zu manuellen Entscheidungen](#ähnlichkeit-zu-manuellen-entscheidungen) das Embedding-Modell `bge-m3`:
+  ```bash
+  ollama pull bge-m3
   ```
 
 ## Bauen & Starten
@@ -173,7 +186,7 @@ Der Exitcode steht danach in der Spalte *Ergebnis der letzten Ausführung*.
 | UI | WPF (XAML + Code-behind) |
 | E-Mail | MailKit (IMAP/SSL), Outlook-Objektmodell (COM, späte Bindung) |
 | PDF-Extraktion | PdfPig |
-| KI-Klassifizierung | Ollama REST API (Llama 3) |
+| KI-Klassifizierung | Ollama REST API (Llama 3, Embeddings mit bge-m3) |
 | Datenbank | SQLite (Microsoft.Data.Sqlite) |
 | Verschlüsselung | DPAPI (System.Security.Cryptography.ProtectedData) |
 
@@ -202,6 +215,8 @@ InvoiceSearch/
 │   ├── CredentialProtector.cs     # DPAPI-Verschlüsselung
 │   ├── EInvoiceReader.cs          # E-Rechnungen (UBL, CII) ohne Modell lesen
 │   ├── ImapTestService.cs         # IMAP-Verbindungstest
+│   ├── ManualDecisionIndex.cs     # Ähnlichkeit zu von Hand eingeordneten Dokumenten
+│   ├── TextEmbeddingService.cs    # Embeddings über Ollama (bge-m3, ITextEmbedder)
 │   ├── MailProcessor.cs           # Verarbeitung geholter E-Mails: Text, Klassifizierung, Fehlerzählung
 │   ├── ExportWorkflow.cs          # Ablauf: offene Rechnungen exportieren
 │   ├── ReclassificationWorkflow.cs  # Ablauf: Cache neu klassifizieren

@@ -116,7 +116,8 @@ public static class HeadlessHost
             new ClassificationService(),
             account => MailAccountSession.Open(account, accounts, cache),
             new AppSettingsService().Load().ExportPath,
-            log);
+            log,
+            new TextEmbeddingService());
         return await runner.RunAsync(options, cancellationToken);
     }
 }

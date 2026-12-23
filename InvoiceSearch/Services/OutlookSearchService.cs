@@ -43,7 +43,8 @@ public sealed class OutlookSearchService(OutlookSession session, AccountReposito
         uint? startAfterUid = null,
         uint? expectedUidValidity = null,
         IProgress<string>? progress = null,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        [EnumeratorCancellation] CancellationToken cancellationToken = default,
+        ManualDecisionIndex? manualDecisions = null)
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(classifier);
@@ -84,7 +85,7 @@ public sealed class OutlookSearchService(OutlookSession session, AccountReposito
             mails.Add(ToMail(folderName, item));
         }
 
-        var processor = new MailProcessor(classifier, classificationRules);
+        var processor = new MailProcessor(classifier, classificationRules, manualDecisions: manualDecisions);
         _processor = processor;
 
         await foreach (var document in processor.ProcessAsync(account.Id, mails, progress, cancellationToken))

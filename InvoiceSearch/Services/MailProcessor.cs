@@ -30,16 +30,19 @@ public sealed class MailProcessor
     private readonly IInvoiceClassifier _classifier;
     private readonly IReadOnlyList<ClassificationRule>? _rules;
     private readonly int _maxAttachmentBytes;
+    private readonly ManualDecisionIndex? _manualDecisions;
 
     public MailProcessor(
         IInvoiceClassifier classifier,
         IReadOnlyList<ClassificationRule>? rules,
-        int maxAttachmentBytes = AttachmentTextExtractor.MaxAttachmentBytes)
+        int maxAttachmentBytes = AttachmentTextExtractor.MaxAttachmentBytes,
+        ManualDecisionIndex? manualDecisions = null)
     {
         ArgumentNullException.ThrowIfNull(classifier);
         _classifier = classifier;
         _rules = rules;
         _maxAttachmentBytes = maxAttachmentBytes;
+        _manualDecisions = manualDecisions;
     }
 
     /// <summary>
@@ -217,8 +220,16 @@ public sealed class MailProcessor
             return document;
         }
 
+        SimilarDecision? similar = null;
+        if (_manualDecisions is not null && await _manualDecisions.EmbedAsync(text, cancellationToken) is { } embedding)
+        {
+            document = document with { Embedding = embedding, EmbeddingModel = _manualDecisions.Model };
+            similar = _manualDecisions.FindSimilar(embedding, CachedDocument.ComputeContentHash(data));
+        }
+
         var analysis = await ClassifyAsync(
-            _classifier, new ClassificationInput(text, mail.From, mail.Subject, attachment.FileName, embeddedEInvoice, mail.ReceivedDate),
+            _classifier,
+            new ClassificationInput(text, mail.From, mail.Subject, attachment.FileName, embeddedEInvoice, mail.ReceivedDate, similar),
             _rules, cancellationToken);
 
         if (analysis is null)

@@ -112,6 +112,79 @@ public class ClassificationServiceTests
         Assert.Contains("- Exclude: documents matching \"rabatt\" (Werbung)", handler.LastPrompt);
     }
 
+    private static readonly SimilarDecision s_similarNonInvoice = new("lohn-januar.pdf", IsInvoice: false, Similarity: 0.93);
+
+    [Fact]
+    public async Task WhenSimilarManualDecisionExistsThenPromptContainsHintWithoutAttachmentName()
+    {
+        var (service, handler) = Create(NonInvoiceJson);
+
+        await service.AnalyzeDocumentAsync(new ClassificationInput("Gehaltsnachweis", SimilarDecision: s_similarNonInvoice), []);
+
+        Assert.Contains("similarity 93 %", handler.LastPrompt);
+        Assert.Contains("classified by the user by hand as NOT an invoice", handler.LastPrompt);
+        Assert.DoesNotContain("lohn-januar.pdf", handler.LastPrompt);
+    }
+
+    [Fact]
+    public async Task WhenModelFollowsSimilarManualDecisionThenRuleColumnNamesTheExample()
+    {
+        var (service, _) = Create(NonInvoiceJson);
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput("Gehaltsnachweis", SimilarDecision: s_similarNonInvoice), []);
+
+        Assert.False(result!.IsInvoice);
+        Assert.Equal("Ähnlich wie \"lohn-januar.pdf\" (manuell, 93 %)", result.MatchedRule);
+    }
+
+    [Fact]
+    public async Task WhenModelContradictsSimilarManualDecisionThenRuleColumnMarksTheDeviation()
+    {
+        var (service, _) = Create(InvoiceJson);
+
+        var result = await service.AnalyzeDocumentAsync(new ClassificationInput(InvoiceText, SimilarDecision: s_similarNonInvoice), []);
+
+        Assert.True(result!.IsInvoice);
+        Assert.Equal("Abweichend von \"lohn-januar.pdf\" (manuell, 93 %)", result.MatchedRule);
+    }
+
+    [Fact]
+    public async Task WhenRuleMatchesThenItTakesPrecedenceOverSimilarManualDecision()
+    {
+        var (service, handler) = Create(NonInvoiceJson);
+        var rules = new[] { Rule("Telekom", "telekom", ClassificationRuleMatcher.IncludeAction) };
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput("Telekom Abrechnung", SimilarDecision: s_similarNonInvoice), rules);
+
+        Assert.True(result!.IsInvoice);
+        Assert.Equal("Telekom", result.MatchedRule);
+        Assert.DoesNotContain("Hint from the user's own decisions", handler.LastPrompt);
+    }
+
+    [Fact]
+    public async Task WhenDocumentIsEInvoiceThenItTakesPrecedenceOverSimilarManualDecision()
+    {
+        var (service, handler) = Create(NonInvoiceJson);
+
+        var result = await service.AnalyzeDocumentAsync(
+            new ClassificationInput(EInvoiceReaderTests.CiiInvoice, SimilarDecision: s_similarNonInvoice), []);
+
+        Assert.Equal(0, handler.CallCount);
+        Assert.True(result!.IsInvoice);
+        Assert.Equal(EInvoiceReader.MatchedRuleName, result.MatchedRule);
+    }
+
+    [Fact]
+    public async Task WhenNoSimilarManualDecisionExistsThenPromptHasNoHint()
+    {
+        var (service, handler) = Create(NonInvoiceJson);
+
+        await service.AnalyzeDocumentAsync(new ClassificationInput("Gehaltsnachweis"), []);
+
+        Assert.DoesNotContain("Hint from the user's own decisions", handler.LastPrompt);
+    }
+
     private sealed class StatusHandler(HttpStatusCode status) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
