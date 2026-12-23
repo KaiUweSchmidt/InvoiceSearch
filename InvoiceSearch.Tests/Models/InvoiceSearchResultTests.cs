@@ -17,6 +17,17 @@ public class InvoiceSearchResultTests
         Assert.Equal(expectedText, result.InvoiceDateText);
     }
 
+    [Theory]
+    [InlineData("2026-11-17", false)]
+    [InlineData("2026-11-18", true)]
+    [InlineData("kein Datum", false)]
+    [InlineData(null, false)]
+    public void WhenStaticCheckIsUsedThenItAgreesWithTheProperty(string? invoiceDate, bool expected)
+    {
+        Assert.Equal(expected, InvoiceSearchResult.IsDateImplausible(invoiceDate, s_received));
+        Assert.Equal(expected, new InvoiceSearchResult { ReceivedDate = s_received, InvoiceDate = invoiceDate }.IsInvoiceDateImplausible);
+    }
+
     [Fact]
     public void WhenInvoiceDateIsWellAfterReceiptThenItIsMarked()
     {
