@@ -7,14 +7,14 @@ public class InvoiceSearchResultTests
     private static readonly DateTime s_received = new(2026, 11, 10, 8, 30, 0);
 
     [Theory]
-    [InlineData("2026-11-09")]
-    [InlineData("2026-11-17")]
-    public void WhenInvoiceDateIsBeforeOrShortlyAfterReceiptThenItIsPlausible(string invoiceDate)
+    [InlineData("2026-11-09", "09.11.2026")]
+    [InlineData("2026-11-17", "17.11.2026")]
+    public void WhenInvoiceDateIsBeforeOrShortlyAfterReceiptThenItIsPlausible(string invoiceDate, string expectedText)
     {
         var result = new InvoiceSearchResult { ReceivedDate = s_received, InvoiceDate = invoiceDate };
 
         Assert.False(result.IsInvoiceDateImplausible);
-        Assert.Equal(invoiceDate, result.InvoiceDateText);
+        Assert.Equal(expectedText, result.InvoiceDateText);
     }
 
     [Fact]
@@ -23,7 +23,15 @@ public class InvoiceSearchResultTests
         var result = new InvoiceSearchResult { ReceivedDate = new DateTime(2026, 9, 12), InvoiceDate = "2026-11-09" };
 
         Assert.True(result.IsInvoiceDateImplausible);
-        Assert.Equal("2026-11-09 ⚠", result.InvoiceDateText);
+        Assert.Equal("09.11.2026 ⚠", result.InvoiceDateText);
+    }
+
+    [Fact]
+    public void WhenInvoiceDateIsNotIsoThenItIsShownUnchanged()
+    {
+        var result = new InvoiceSearchResult { ReceivedDate = s_received, InvoiceDate = "unbekannt" };
+
+        Assert.Equal("unbekannt", result.InvoiceDateText);
     }
 
     [Theory]

@@ -70,8 +70,17 @@ public sealed record InvoiceSearchResult
             && ReceivedDate != DateTime.MinValue
             && date > DateOnly.FromDateTime(ReceivedDate).AddDays(InvoiceDateToleranceDays);
 
-    /// <summary>Display text for the invoice date column, with a warning sign for an implausible date.</summary>
-    public string? InvoiceDateText => IsInvoiceDateImplausible ? $"{InvoiceDate} ⚠" : InvoiceDate;
+    /// <summary>Display text for the invoice date column (dd.MM.yyyy), with a warning sign for an implausible date.</summary>
+    public string? InvoiceDateText
+    {
+        get
+        {
+            var text = DateOnly.TryParseExact(InvoiceDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+                ? date.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)
+                : InvoiceDate;
+            return IsInvoiceDateImplausible ? $"{text} ⚠" : text;
+        }
+    }
 
     /// <summary>Whether <paramref name="other"/> is this document or another copy of its content.</summary>
     public bool IsCopyOf(InvoiceSearchResult other)
