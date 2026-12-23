@@ -245,4 +245,60 @@ public class EInvoiceReaderTests
         Assert.True(result!.IsInvoice);
         Assert.Null(result.InvoiceNumber);
     }
-}
+
+    private const string UblIssuerName = "<cbc:RegistrationName>Muster Haustechnik GmbH &amp; Co. KG</cbc:RegistrationName>";
+
+    private const string CiiIssuerName = "<ram:Name>Beispiel Bürobedarf AG</ram:Name>";
+
+    [Fact]
+    public void WhenUblIssuerContainsControlAndDirectionCharactersThenTheyAreRemoved()
+    {
+        var text = UblInvoice.Replace(UblIssuerName,
+            "<cbc:RegistrationName>Muster&#x202E; Haus&#x80;technik&#xA;GmbH</cbc:RegistrationName>", StringComparison.Ordinal);
+
+        Assert.Equal("Muster Haus technik GmbH", EInvoiceReader.TryRead(text)?.Issuer);
+    }
+
+    [Fact]
+    public void WhenCiiIssuerContainsControlAndDirectionCharactersThenTheyAreRemoved()
+    {
+        var text = CiiInvoice.Replace(CiiIssuerName,
+            "<ram:Name>Beispiel&#x202E; Büro&#x80;bedarf&#x200B;&#xA;AG</ram:Name>", StringComparison.Ordinal);
+
+        Assert.Equal("Beispiel Büro bedarf AG", EInvoiceReader.TryRead(text)?.Issuer);
+    }
+
+    [Fact]
+    public void WhenUblIssuerIsLongerThanMaximumThenItIsDropped()
+    {
+        var text = UblInvoice.Replace(UblIssuerName,
+            $"<cbc:RegistrationName>{new string('A', LenientIssuerConverter.MaxLength + 1)}</cbc:RegistrationName>", StringComparison.Ordinal);
+
+        Assert.Equal("Muster Haustechnik", EInvoiceReader.TryRead(text)?.Issuer);
+    }
+
+    [Fact]
+    public void WhenCiiIssuerIsLongerThanMaximumThenItIsDropped()
+    {
+        var text = CiiInvoice.Replace(CiiIssuerName,
+            $"<ram:Name>{new string('A', LenientIssuerConverter.MaxLength + 1)}</ram:Name>", StringComparison.Ordinal);
+
+        Assert.Null(EInvoiceReader.TryRead(text)?.Issuer);
+    }
+
+    [Fact]
+    public void WhenIssuerHasMaximumLengthThenItIsKept()
+    {
+        var name = new string('A', LenientIssuerConverter.MaxLength);
+        var text = CiiInvoice.Replace(CiiIssuerName, $"<ram:Name>{name}</ram:Name>", StringComparison.Ordinal);
+
+        Assert.Equal(name, EInvoiceReader.TryRead(text)?.Issuer);
+    }
+
+    [Fact]
+    public void WhenIssuerIsPlaceholderThenItIsEmpty()
+    {
+        var text = CiiInvoice.Replace(CiiIssuerName, "<ram:Name>unknown</ram:Name>", StringComparison.Ordinal);
+
+        Assert.Null(EInvoiceReader.TryRead(text)?.Issuer);
+    }}
