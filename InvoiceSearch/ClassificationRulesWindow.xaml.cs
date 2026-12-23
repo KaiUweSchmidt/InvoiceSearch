@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Input;
 using InvoiceSearch.Data;
 using InvoiceSearch.Models;
+using InvoiceSearch.Services;
 
 namespace InvoiceSearch;
 
@@ -18,7 +19,69 @@ public partial class ClassificationRulesWindow : Window
         RefreshList();
     }
 
-    private void RefreshList() => RuleList.ItemsSource = _repository.GetAll();
+    private void RefreshList()
+    {
+        var rules = _repository.GetAll();
+        RuleList.ItemsSource = rules;
+
+        using var cache = new DocumentCacheRepository();
+        SuggestionList.ItemsSource = RuleSuggestionService.Suggest(
+            cache.GetAllCachedResults(), rules, _repository.GetRejectedSuggestions());
+    }
+
+    private void OnAcceptSuggestionClick(object sender, RoutedEventArgs e)
+    {
+        if (SuggestionList.SelectedItem is not RuleSuggestion selected)
+        {
+            MessageBox.Show(
+                "Bitte wählen Sie einen Vorschlag aus.",
+                "Übernehmen",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        AcceptSuggestion(selected);
+    }
+
+    private void OnAcceptSuggestionDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (SuggestionList.SelectedItem is RuleSuggestion selected)
+            AcceptSuggestion(selected);
+    }
+
+    private void AcceptSuggestion(RuleSuggestion suggestion)
+    {
+        var prefilled = new ClassificationRule
+        {
+            Name = $"Kein Beleg: {suggestion.Pattern}",
+            Pattern = suggestion.Pattern,
+            Action = ClassificationRuleMatcher.ExcludeAction
+        };
+
+        var dialog = new ClassificationRuleDialog(prefilled) { Owner = this };
+        if (dialog.ShowDialog() == true && dialog.ResultRule is not null)
+        {
+            _repository.Add(dialog.ResultRule);
+            RefreshList();
+        }
+    }
+
+    private void OnRejectSuggestionClick(object sender, RoutedEventArgs e)
+    {
+        if (SuggestionList.SelectedItem is not RuleSuggestion selected)
+        {
+            MessageBox.Show(
+                "Bitte wählen Sie einen Vorschlag aus.",
+                "Verwerfen",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        _repository.RejectSuggestion(selected.Pattern);
+        RefreshList();
+    }
 
     private void OnAddClick(object sender, RoutedEventArgs e)
     {

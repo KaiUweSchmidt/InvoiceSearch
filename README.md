@@ -55,6 +55,7 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - **Ausschließen:** Das Dokument gilt als keine Rechnung, das Modell wird gar nicht erst gefragt.
 - **Einschließen:** Das Dokument gilt als Rechnung; das Modell ermittelt nur noch Betrag, Datum, Aussteller und Rechnungsnummer.
 - **Vorrang:** Ausschließen geht vor Einschließen. Greift keine Regel, entscheidet das Modell wie bisher; die Regeln stehen dann zusätzlich als Hinweis im Prompt.
+- **Vorschläge:** Unter der Regelliste schlägt das Fenster Ausschlussregeln vor, die aus deinen manuellen Entscheidungen folgen: ein Absender (Adresse oder Domain), von dem du mindestens **2** Dokumente von Hand als „keine Rechnung“ eingeordnet hast. Ein Vorschlag fällt weg, sobald er ein von Hand als Rechnung eingeordnetes oder bereits exportiertes Dokument träfe, oder wenn eine Ausschlussregel diese Dokumente schon abdeckt. Die Spalte *Weitere Rechnungen getroffen* zeigt, wie viele derzeit als Rechnung eingestufte (nicht von Hand eingeordnete) Dokumente das Muster zusätzlich träfe. *Übernehmen…* öffnet den Regel-Dialog mit dem Muster zum Prüfen und Speichern, *Verwerfen* blendet den Vorschlag dauerhaft aus (gemerkt in der Tabelle `RejectedRuleSuggestions`). Die Regel gilt erst bei der nächsten Suche bzw. *Neu klassifizieren*.
 - Welche Regel gegriffen hat, zeigt die Spalte *Regel* in der Übersicht. Bei *Neu klassifizieren* werden die aktuellen Regeln erneut angewendet.
 
 ### Dokumenten-Cache
