@@ -7,6 +7,54 @@ namespace InvoiceSearch.Tests.Services;
 public class ExportWorkflowTests : WorkflowFixture
 {
     [Fact]
+    public void WhenInvoiceDateIsImplausibleThenInvoiceGoesToReviewDirectory()
+    {
+        var id = AddAccount().Id;
+        Cache.SaveCachedDocument(Document(id, 1) with { InvoiceDate = "2026-09-01" });
+        Cache.SaveCachedDocument(Document(id, 2));
+        var workflow = new ExportWorkflow(Cache);
+
+        workflow.Run(TempDirectory);
+
+        Assert.Equal(2, workflow.Exported);
+        Assert.Equal(1u, Assert.Single(workflow.ForReview).Uid);
+        Assert.Single(Directory.GetFiles(Path.Combine(TempDirectory, AttachmentFileService.ReviewDirectory)));
+        Assert.Single(Directory.GetFiles(Path.Combine(TempDirectory, "2026", "01 Januar")));
+        Assert.False(Directory.Exists(Path.Combine(TempDirectory, "2026", "09 September")));
+        Assert.All(Cache.GetAllCachedResults(), r => Assert.NotNull(r.ExportedDate));
+    }
+
+    [Fact]
+    public void WhenImplausibleInvoiceIsExportedTwiceThenItIsNotExportedAgain()
+    {
+        Cache.SaveCachedDocument(Document(AddAccount().Id, 1) with { InvoiceDate = "2026-09-01" });
+        new ExportWorkflow(Cache).Run(TempDirectory);
+
+        var second = new ExportWorkflow(Cache);
+        second.Run(TempDirectory);
+
+        Assert.Equal(0, second.Exported);
+        Assert.Empty(second.ForReview);
+        Assert.Single(Directory.GetFiles(TempDirectory, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void WhenCopyOfImplausibleInvoiceIsOpenThenItIsOnlyMarkedAndNotListedForReview()
+    {
+        byte[] data = [9, 8, 7];
+        Cache.SaveCachedDocument(Document(AddAccount("A").Id, 1, data: data) with { InvoiceDate = "2026-09-01" });
+        Cache.SaveCachedDocument(Document(AddAccount("B").Id, 5, data: data) with { InvoiceDate = "2026-09-01" });
+        var workflow = new ExportWorkflow(Cache);
+
+        workflow.Run(TempDirectory);
+
+        Assert.Equal(1, workflow.Exported);
+        Assert.Equal(1, workflow.Duplicates);
+        Assert.Single(workflow.ForReview);
+        Assert.Single(Directory.GetFiles(TempDirectory, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
     public void WhenInvoicesAreOpenThenOnlyTheyAreExportedAndMarked()
     {
         var id = AddAccount().Id;
