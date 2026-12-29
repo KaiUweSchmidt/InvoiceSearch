@@ -76,6 +76,10 @@ Unter *Datei → Klassifikationsregeln* legst du Regeln mit Name, Muster und Akt
 - Die Spalte *Regel* nennt das Vorbild: „Ähnlich wie „…“ (manuell, 93 %)“, wenn das Modell der Entscheidung folgt, „Abweichend von „…“ (manuell, 93 %)“, wenn nicht. Solche Dokumente lohnt es sich anzusehen und ggf. von Hand einzuordnen
 - **Vorrang:** Klassifikationsregeln und E-Rechnungen gehen vor; für sie wird kein Hinweis erzeugt
 - Ohne `bge-m3` (oder wenn Ollama das Modell nicht liefert) läuft alles wie bisher; Statuszeile bzw. Protokoll weisen darauf hin
+- **Gesammelt einordnen:** *Datei → Ähnlich zu deinen Entscheidungen…* zeigt Gruppen: oben je ein von Hand eingeordnetes Dokument als Vorbild, darunter die Dokumente, die ihm zu mindestens 80 % ähneln, aber anders eingestuft sind (mit Ähnlichkeit, aktueller Einstufung, Absender, Betreff und Anhang). Ein Dokument steht nur beim Vorbild, dem es am meisten ähnelt, und nur, wenn dieses anders entschieden wurde; von mehreren Exemplaren desselben Anhangs erscheint eines
+  - *Alle wie Vorbild einordnen…* bzw. *Ausgewählte wie Vorbild…* ordnet die Dokumente nach einer Rückfrage von Hand so ein wie das Vorbild, samt weiteren Exemplaren desselben Anhangs; die Übersicht zeigt das sofort
+  - *Als Regel übernehmen…* bietet sich an, wenn die Dokumente (die ausgewählten, sonst die ganze Gruppe, mindestens zwei) einen gemeinsamen Absender oder eine gemeinsame Domain haben, aber keine öffentliche wie gmx.de. Die Regel (Ausschließen oder Einschließen, je nach Vorbild) öffnet sich zum Prüfen im Regel-Dialog; sie wird nicht angeboten, wenn sie ein von Hand oder per Export bestätigtes Dokument der anderen Art träfe. Wie viele weitere Dokumente sie träfe, steht daneben
+  - Für die Anzeige braucht es kein laufendes Ollama, nur die gespeicherten Embeddings. Gibt es noch keine (z. B. ohne `bge-m3`), ist der Menüpunkt ausgegraut; der Tooltip sagt, wie sie entstehen
 
 ### Export
 - Konfigurierbarer Standard-Ablageort für Rechnungen
@@ -216,6 +220,7 @@ InvoiceSearch/
 │   ├── EInvoiceReader.cs          # E-Rechnungen (UBL, CII) ohne Modell lesen
 │   ├── ImapTestService.cs         # IMAP-Verbindungstest
 │   ├── ManualDecisionIndex.cs     # Ähnlichkeit zu von Hand eingeordneten Dokumenten
+│   ├── SimilarGroupService.cs     # Gruppen ähnlicher, anders eingestufter Dokumente
 │   ├── TextEmbeddingService.cs    # Embeddings über Ollama (bge-m3, ITextEmbedder)
 │   ├── MailProcessor.cs           # Verarbeitung geholter E-Mails: Text, Klassifizierung, Fehlerzählung
 │   ├── ExportWorkflow.cs          # Ablauf: offene Rechnungen exportieren
@@ -239,6 +244,7 @@ InvoiceSearch/
 ├── ClassificationRuleDialog.xaml/.cs  # Dialog: Regel anlegen/bearbeiten
 ├── ClassificationRulesWindow.xaml/.cs # Fenster: Regelverwaltung
 ├── MainWindow.xaml/.cs            # Hauptfenster mit DataGrid & Toolbar
+├── SimilarDocumentsWindow.xaml/.cs # Fenster: ähnliche Dokumente gesammelt einordnen
 ├── CommandLine/                   # Lauf ohne Oberfläche
 │   ├── CommandLineOptions.cs      # Schalter auswerten, Hilfetext
 │   ├── ExitCode.cs                # Exitcodes
