@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Schritt 1 (ohne -Finish), auf aktuellem, sauberem develop:
-      Legt den Branch release/<Version> von develop an, setzt die Version in der .csproj, pusht den Branch
+      Legt den Branch release/<Version> von develop an, setzt die Version in Directory.Build.props, pusht den Branch
       und erstellt die PR nach main. Die PR wird geprüft und vom Nutzer gemergt.
 
     Schritt 2 (-Finish), nach dem Merge der Release-PR:
@@ -42,8 +42,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $solutionRoot  = Split-Path -Parent $PSScriptRoot
-$csprojRelPath = 'InvoiceSearch/InvoiceSearch.csproj'
-$csprojPath    = Join-Path $solutionRoot 'InvoiceSearch' 'InvoiceSearch.csproj'
+$propsRelPath  = 'Directory.Build.props'
+$propsPath     = Join-Path $solutionRoot $propsRelPath
 $changelogPath = Join-Path $solutionRoot 'CHANGELOG.md'
 $branch        = "release/$Version"
 $tag           = "v$Version"
@@ -74,8 +74,8 @@ function Get-ChangelogSection {
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
     throw 'GitHub CLI (gh) ist nicht installiert. Bitte installieren: https://cli.github.com/'
 }
-if (-not (Test-Path $csprojPath)) {
-    throw "Projektdatei nicht gefunden: $csprojPath"
+if (-not (Test-Path $propsPath)) {
+    throw "Versionsdatei nicht gefunden: $propsPath"
 }
 
 Push-Location $solutionRoot
@@ -109,21 +109,21 @@ try {
         git checkout -b $branch
         Assert-ExitCode "Branch '$branch' konnte nicht erstellt werden."
 
-        Write-Host "Setze Version $Version in $csprojPath ..." -ForegroundColor Cyan
-        [xml]$csproj = Get-Content $csprojPath -Raw
-        $propertyGroup = $csproj.Project.PropertyGroup | Select-Object -First 1
+        Write-Host "Setze Version $Version in $propsPath ..." -ForegroundColor Cyan
+        [xml]$props = Get-Content $propsPath -Raw
+        $propertyGroup = $props.Project.PropertyGroup | Select-Object -First 1
         foreach ($name in 'Version', 'AssemblyVersion', 'FileVersion') {
             $node = $propertyGroup.SelectSingleNode($name)
             if ($null -eq $node) {
-                $node = $csproj.CreateElement($name)
+                $node = $props.CreateElement($name)
                 $propertyGroup.AppendChild($node) | Out-Null
             }
             $node.InnerText = $Version
         }
-        $writer = [System.IO.StreamWriter]::new($csprojPath, $false, [System.Text.UTF8Encoding]::new($false))
-        try { $csproj.Save($writer) } finally { $writer.Dispose() }
+        $writer = [System.IO.StreamWriter]::new($propsPath, $false, [System.Text.UTF8Encoding]::new($false))
+        try { $props.Save($writer) } finally { $writer.Dispose() }
 
-        git add $csprojRelPath
+        git add $propsRelPath
         Assert-ExitCode 'git add fehlgeschlagen.'
         git commit -m "Version $Version"
         Assert-ExitCode 'Commit fehlgeschlagen.'
@@ -147,7 +147,7 @@ try {
     git fetch origin main develop --tags
     Assert-ExitCode 'git fetch fehlgeschlagen.'
 
-    $mainVersion = (git show "origin/main:$csprojRelPath" | Select-String -Pattern '<Version>(.+?)</Version>').Matches[0].Groups[1].Value
+    $mainVersion = (git show "origin/main:$propsRelPath" | Select-String -Pattern '<Version>(.+?)</Version>').Matches[0].Groups[1].Value
     Assert-ExitCode 'Version auf origin/main nicht lesbar.'
     if ($mainVersion -ne $Version) {
         throw "Auf origin/main steht Version $mainVersion statt $Version. Wurde die Release-PR schon gemergt?"

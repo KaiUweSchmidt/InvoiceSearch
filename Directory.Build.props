@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project>
+  <!-- Set by Scripts/Release.ps1. Central so that the app and the command line carry the same version. -->
+  <PropertyGroup>
+    <Version>1.3.0</Version>
+    <AssemblyVersion>1.3.0</AssemblyVersion>
+    <FileVersion>1.3.0</FileVersion>
+  </PropertyGroup>
+</Project>
