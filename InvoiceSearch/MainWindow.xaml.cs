@@ -148,9 +148,9 @@ public partial class MainWindow : Window
         SyncResultsWithCache(cacheRepo);
 
         var workflow = new SearchWorkflow(
-            accountRepo, cacheRepo, new ClassificationService(),
+            accountRepo, cacheRepo, new ClassificationService(progress: StatusProgress()),
             account => MailAccountSession.Open(account, accountRepo, cacheRepo),
-            new TextEmbeddingService());
+            new TextEmbeddingService(progress: StatusProgress()));
         workflow.DocumentStored += AddOrReplaceResult;
         workflow.FolderInvalidated += RemoveResults;
         workflow.DocumentsRelocated += ApplyRelocations;
@@ -226,7 +226,9 @@ public partial class MainWindow : Window
         using var ruleRepo = new ClassificationRuleRepository();
         SyncResultsWithCache(cacheRepo);
 
-        var workflow = new ReclassificationWorkflow(cacheRepo, new ClassificationService(), new TextEmbeddingService());
+        var workflow = new ReclassificationWorkflow(
+            cacheRepo, new ClassificationService(progress: StatusProgress()),
+            new TextEmbeddingService(progress: StatusProgress()));
         workflow.DocumentUpdated += AddOrReplaceResult;
 
         try
@@ -471,6 +473,33 @@ public partial class MainWindow : Window
     private void OnClassificationRulesClick(object sender, RoutedEventArgs e)
     {
         var window = new ClassificationRulesWindow { Owner = this };
+        window.ShowDialog();
+    }
+
+    private void OnFileMenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, sender))
+            return;
+
+        using var cacheRepo = new DocumentCacheRepository();
+        var available = cacheRepo.HasEmbeddings(TextEmbeddingService.DefaultModel);
+        SimilarDocumentsMenuItem.IsEnabled = available;
+        SimilarDocumentsMenuItem.ToolTip = available
+            ? "Gruppen ähnlicher, anders eingestufter Dokumente gesammelt wie deine Entscheidung einordnen."
+            : $"Noch keine Embeddings des Modells \"{TextEmbeddingService.DefaultModel}\" gespeichert. " +
+              $"Neu klassifizieren berechnet sie, wenn Ollama das Modell hat (ollama pull {TextEmbeddingService.DefaultModel}).";
+    }
+
+    private void OnSimilarDocumentsClick(object sender, RoutedEventArgs e)
+    {
+        var window = new SimilarDocumentsWindow { Owner = this };
+        window.DocumentsClassified += documents =>
+        {
+            foreach (var document in documents)
+                UpdateCopies(document, r => r with { IsInvoice = document.IsInvoice, ClassifiedManually = true });
+            _view.Refresh();
+            StatusText.Text = $"{documents.Count} Dokument(e) wie ihr Vorbild eingeordnet.";
+        };
         window.ShowDialog();
     }
 

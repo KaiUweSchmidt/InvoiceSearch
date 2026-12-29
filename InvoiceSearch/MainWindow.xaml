@@ -8,10 +8,12 @@
         Title="InvoiceSearch" Height="550" Width="1150">
     <DockPanel>
         <Menu DockPanel.Dock="Top">
-            <MenuItem Header="_Datei">
+            <MenuItem Header="_Datei" SubmenuOpened="OnFileMenuOpened">
                 <MenuItem Header="_Konten" Click="OnAccountsClick"/>
                 <MenuItem Header="_Ablageort festlegen…" Click="OnSetExportPathClick"/>
                 <MenuItem Header="_Klassifikationsregeln" Click="OnClassificationRulesClick"/>
+                <MenuItem x:Name="SimilarDocumentsMenuItem" Header="Ä_hnlich zu deinen Entscheidungen…"
+                          Click="OnSimilarDocumentsClick" ToolTipService.ShowOnDisabled="True"/>
                 <Separator/>
                 <MenuItem Header="_Beenden" Click="OnExitClick"/>
             </MenuItem>

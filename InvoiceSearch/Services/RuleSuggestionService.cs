@@ -144,6 +144,9 @@ public static partial class RuleSuggestionService
         return (match.Success ? match.Groups[1].Value : text).Trim();
     }
 
+    /// <summary>Whether <paramref name="domain"/> (without "@") belongs to a public mail provider.</summary>
+    public static bool IsFreeMailDomain(string domain) => s_freeMailDomains.Contains(domain);
+
     private static bool IsManuallyExcluded(InvoiceSearchResult d) => d.ClassifiedManually && !d.IsInvoice;
 
     private static bool IsConfirmedInvoice(InvoiceSearchResult d) => (d.ClassifiedManually && d.IsInvoice) || d.ExportedDate is not null;

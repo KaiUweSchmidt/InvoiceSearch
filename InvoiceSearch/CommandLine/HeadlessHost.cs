@@ -113,11 +113,11 @@ public static class HeadlessHost
             accounts,
             cache,
             rules,
-            new ClassificationService(),
+            new ClassificationService(progress: new SynchronousProgress(log.Write)),
             account => MailAccountSession.Open(account, accounts, cache),
             new AppSettingsService().Load().ExportPath,
             log,
-            new TextEmbeddingService());
+            new TextEmbeddingService(progress: new SynchronousProgress(log.Write)));
         return await runner.RunAsync(options, cancellationToken);
     }
 }

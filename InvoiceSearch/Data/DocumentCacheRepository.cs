@@ -287,6 +287,43 @@ public sealed class DocumentCacheRepository : IDisposable
     }
 
     /// <summary>
+    /// Returns the stored embeddings of all documents computed by <paramref name="model"/>; others are not comparable.
+    /// </summary>
+    public List<StoredEmbedding> GetEmbeddings(string model)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            SELECT AccountId, Folder, Uid, AttachmentName, Embedding
+            FROM CachedDocuments
+            WHERE Embedding IS NOT NULL AND EmbeddingModel = @model
+            """;
+        cmd.Parameters.AddWithValue("@model", model);
+
+        var embeddings = new List<StoredEmbedding>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            embeddings.Add(new StoredEmbedding(
+                reader.GetInt32(0),
+                reader.GetString(1),
+                (uint)reader.GetInt64(2),
+                reader.GetString(3),
+                ReadVector((byte[])reader.GetValue(4))));
+        }
+
+        return embeddings;
+    }
+
+    /// <summary>Whether any document has an embedding of <paramref name="model"/>.</summary>
+    public bool HasEmbeddings(string model)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT EXISTS (SELECT 1 FROM CachedDocuments WHERE Embedding IS NOT NULL AND EmbeddingModel = @model)";
+        cmd.Parameters.AddWithValue("@model", model);
+        return (long)cmd.ExecuteScalar()! != 0;
+    }
+
+    /// <summary>
     /// Returns the documents classified by hand that have a text, with their stored embedding if any: the decisions
     /// new documents are compared with.
     /// </summary>

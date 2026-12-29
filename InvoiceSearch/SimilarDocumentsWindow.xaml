@@ -1,0 +1,71 @@
+<Window x:Class="InvoiceSearch.SimilarDocumentsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ähnlich zu deinen Entscheidungen"
+        Height="640" Width="980"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResizeWithGrip">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="Schließen" Width="100" Height="28" Click="OnCloseClick"/>
+        </StackPanel>
+
+        <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="#595959" Margin="0,0,0,8"
+                   Text="Dokumente, die einem von Hand eingeordneten Dokument (dem Vorbild) zu mindestens 80 % ähneln, aber anders eingestuft sind. Du kannst sie gesammelt wie das Vorbild einordnen; ohne deine Bestätigung ändert sich nichts."/>
+
+        <TextBlock x:Name="EmptyText" DockPanel.Dock="Top" TextWrapping="Wrap" FontWeight="SemiBold"
+                   Margin="0,0,0,8" Visibility="Collapsed"/>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="2*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <ListView x:Name="GroupList" SelectionMode="Single" SelectionChanged="OnGroupSelectionChanged"
+                      AutomationProperties.Name="Vorbilder">
+                <ListView.View>
+                    <GridView>
+                        <GridViewColumn Header="Vorbild (Anhang)" Width="200" DisplayMemberBinding="{Binding Example.AttachmentName}"/>
+                        <GridViewColumn Header="Von" Width="200" DisplayMemberBinding="{Binding Example.From}"/>
+                        <GridViewColumn Header="Betreff" Width="260" DisplayMemberBinding="{Binding Example.Subject}"/>
+                        <GridViewColumn Header="Von Hand eingeordnet als" Width="150" DisplayMemberBinding="{Binding DecisionText}"/>
+                        <GridViewColumn Header="Abweichend" Width="80" DisplayMemberBinding="{Binding MemberCount}"/>
+                    </GridView>
+                </ListView.View>
+            </ListView>
+
+            <TextBlock Grid.Row="1" FontWeight="SemiBold" Margin="0,12,0,4"
+                       Text="Ähnliche, anders eingestufte Dokumente"/>
+
+            <DockPanel Grid.Row="2">
+                <StackPanel DockPanel.Dock="Right" Margin="8,0,0,0" Width="190">
+                    <Button x:Name="ClassifyAllButton" Content="Alle wie Vorbild einordnen…" Height="28"
+                            Click="OnClassifyAllClick" Margin="0,0,0,8" IsEnabled="False"/>
+                    <Button x:Name="ClassifySelectedButton" Content="Ausgewählte wie Vorbild…" Height="28"
+                            Click="OnClassifySelectedClick" Margin="0,0,0,8" IsEnabled="False"/>
+                    <Button x:Name="RuleButton" Content="Als Regel übernehmen…" Height="28"
+                            Click="OnRuleClick" Margin="0,0,0,8" IsEnabled="False"/>
+                    <TextBlock x:Name="RuleHintText" TextWrapping="Wrap" Foreground="#595959"/>
+                </StackPanel>
+                <ListView x:Name="MemberList" SelectionMode="Extended" SelectionChanged="OnMemberSelectionChanged"
+                          AutomationProperties.Name="Ähnliche Dokumente">
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Header="Ähnlichkeit" Width="80" DisplayMemberBinding="{Binding SimilarityText}"/>
+                            <GridViewColumn Header="Eingestuft als" Width="110" DisplayMemberBinding="{Binding DecisionText}"/>
+                            <GridViewColumn Header="Von" Width="170" DisplayMemberBinding="{Binding Document.From}"/>
+                            <GridViewColumn Header="Betreff" Width="200" DisplayMemberBinding="{Binding Document.Subject}"/>
+                            <GridViewColumn Header="Anhang" Width="150" DisplayMemberBinding="{Binding Document.AttachmentName}"/>
+                            <GridViewColumn Header="Dublette" Width="90" DisplayMemberBinding="{Binding Document.CopiesText}"/>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+            </DockPanel>
+
+            <TextBlock x:Name="StatusText" Grid.Row="3" Margin="0,8,0,0" TextWrapping="Wrap"/>
+        </Grid>
+    </DockPanel>
+</Window>
