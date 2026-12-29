@@ -340,6 +340,93 @@ public class MailProcessorTests
     }
 
     [Fact]
+    public async Task WhenXmlAttachmentIsMicrosoftXRechnungThenItIsCachedAsInvoiceWithoutOllama()
+    {
+        var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));
+        var processor = new MailProcessor(classifier, rules: null);
+        var data = Encoding.UTF8.GetBytes(EInvoiceReaderTests.MicrosoftInvoice);
+
+        var document = Assert.Single(await CollectAsync(processor,
+            [Mail(1, Binary("Microsoft_Deutschland_GmbH_DE-TI2600000042.xml", data))]));
+
+        Assert.True(document.IsInvoice);
+        Assert.Equal(15.16m, document.InvoiceAmount);
+        Assert.Equal("2026-12-20", document.InvoiceDate);
+        Assert.Equal("DE-TI2600000042", document.InvoiceNumber);
+        Assert.Equal(EInvoiceReader.MatchedRuleName, document.MatchedRule);
+    }
+
+    private static async Task<List<string>> MessagesAsync(MailProcessor processor, params MailToProcess[] mails)
+    {
+        var messages = new List<string>();
+        await foreach (var _ in processor.ProcessAsync(7, mails, new SynchronousProgress(messages.Add)))
+        {
+        }
+
+        return messages;
+    }
+
+    [Fact]
+    public async Task WhenModelRejectsAttachmentThenTheReasonIsReported()
+    {
+        var processor = new MailProcessor(new FakeClassifier(_ => new InvoiceAnalysis(false, null, null, null)), rules: null);
+
+        var messages = await MessagesAsync(processor, Mail(1, Text("info.txt", "Newsletter")));
+
+        Assert.Contains("Anhang \"info.txt\" ist keine Rechnung laut Modell.", messages);
+    }
+
+    [Fact]
+    public async Task WhenExcludeRuleRejectsAttachmentThenTheRuleIsReported()
+    {
+        var rules = new List<ClassificationRule> { new() { Name = "Werbung", Pattern = "Newsletter" } };
+        var processor = new MailProcessor(ClassifierByText(), rules);
+
+        var messages = await MessagesAsync(processor, Mail(1, Text("info.txt", "Newsletter")));
+
+        Assert.Contains("Anhang \"info.txt\" ist keine Rechnung laut Regel \"Werbung\".", messages);
+    }
+
+    [Fact]
+    public async Task WhenModelRejectsWithHintThenTheHintIsReported()
+    {
+        var processor = new MailProcessor(
+            new FakeClassifier(_ => new InvoiceAnalysis(false, null, null, null) { MatchedRule = "Ähnlich wie \"a.pdf\" (manuell, 92 %)" }),
+            rules: null);
+
+        var messages = await MessagesAsync(processor, Mail(1, Text("info.txt", "Newsletter")));
+
+        Assert.Contains("Anhang \"info.txt\" ist keine Rechnung laut Modell (Ähnlich wie \"a.pdf\" (manuell, 92 %)).", messages);
+    }
+
+    [Fact]
+    public async Task WhenAttachmentIsInvoiceThenNoRejectionIsReported()
+    {
+        var processor = new MailProcessor(ClassifierByText(), rules: null);
+
+        var messages = await MessagesAsync(processor, Mail(1, Text("rechnung.txt", "Rechnung Nr. 1")));
+
+        Assert.DoesNotContain(messages, m => m.Contains("keine Rechnung"));
+    }
+
+    [Fact]
+    public async Task WhenAttachmentIsNotCheckedThenTheReasonIsReported()
+    {
+        var processor = new MailProcessor(new FakeClassifier(_ => null), rules: null);
+
+        var messages = await MessagesAsync(processor,
+            Mail(1, Text("a.txt", "Rechnung")),
+            Mail(2, new AttachmentSource("leer.pdf", _ => Task.FromResult<MimePart?>(null))),
+            Mail(3, Binary("kaputt.pdf", Encoding.ASCII.GetBytes("%PDF-1.7 kaputt"))),
+            Mail(4, Binary("scan.pdf", CreatePdf(text: null))));
+
+        Assert.Contains($"Anhang \"a.txt\" wird nicht geprüft: {MailProcessor.NoAnswerReason}.", messages);
+        Assert.Contains("Anhang \"leer.pdf\" hat keinen Inhalt und wird nicht geprüft.", messages);
+        Assert.Contains("Anhang \"kaputt.pdf\" ist nicht lesbar und wird nicht geprüft.", messages);
+        Assert.Contains("Anhang \"scan.pdf\" ist ein PDF ohne Text und wird übersprungen.", messages);
+    }
+
+    [Fact]
     public async Task WhenPdfEmbedsFacturXThenItIsCachedAsInvoiceWithoutOllama()
     {
         var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));

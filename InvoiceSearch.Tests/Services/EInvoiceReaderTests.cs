@@ -29,6 +29,21 @@ public class EInvoiceReaderTests
         Assert.Equal(new InvoiceAnalysis(true, 1234.49m, "2026-12-05", "Beispiel Bürobedarf AG", "2026-4711") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
     }
 
+    /// <summary>
+    /// Anonymized XRechnung 3.0 of Microsoft Deutschland (issue #85): UBL with default namespace and an embedded PDF,
+    /// so the text is far longer than what the model gets.
+    /// </summary>
+    internal static string MicrosoftInvoice => Sample("XRechnung-UBL-Microsoft.xml");
+
+    [Fact]
+    public void WhenTextIsMicrosoftXRechnungThenPayableAmountDateSellerAndNumberAreRead()
+    {
+        var result = EInvoiceReader.TryRead(MicrosoftInvoice);
+
+        Assert.True(MicrosoftInvoice.Length > ClassificationService.MaxModelTextLength);
+        Assert.Equal(new InvoiceAnalysis(true, 15.16m, "2026-12-20", "Microsoft Deutschland GmbH", "DE-TI2600000042") { MatchedRule = EInvoiceReader.MatchedRuleName }, result);
+    }
+
     [Fact]
     public void WhenUblSupplierHasNoLegalNameThenPartyNameIsUsed()
     {
