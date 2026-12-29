@@ -148,9 +148,9 @@ public partial class MainWindow : Window
         SyncResultsWithCache(cacheRepo);
 
         var workflow = new SearchWorkflow(
-            accountRepo, cacheRepo, new ClassificationService(),
+            accountRepo, cacheRepo, new ClassificationService(progress: StatusProgress()),
             account => MailAccountSession.Open(account, accountRepo, cacheRepo),
-            new TextEmbeddingService());
+            new TextEmbeddingService(progress: StatusProgress()));
         workflow.DocumentStored += AddOrReplaceResult;
         workflow.FolderInvalidated += RemoveResults;
         workflow.DocumentsRelocated += ApplyRelocations;
@@ -226,7 +226,9 @@ public partial class MainWindow : Window
         using var ruleRepo = new ClassificationRuleRepository();
         SyncResultsWithCache(cacheRepo);
 
-        var workflow = new ReclassificationWorkflow(cacheRepo, new ClassificationService(), new TextEmbeddingService());
+        var workflow = new ReclassificationWorkflow(
+            cacheRepo, new ClassificationService(progress: StatusProgress()),
+            new TextEmbeddingService(progress: StatusProgress()));
         workflow.DocumentUpdated += AddOrReplaceResult;
 
         try
