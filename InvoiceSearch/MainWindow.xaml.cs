@@ -43,6 +43,7 @@ public partial class MainWindow : Window
         if (ShowNonInvoicesBox.IsChecked != true && !result.IsInvoice) return false;
         if (HideExcludedBox.IsChecked == true && result.IsExcluded) return false;
         if (HideExportedBox.IsChecked == true && result.ExportedDate.HasValue) return false;
+        if (HideDuplicatesBox.IsChecked == true && result.IsDuplicate) return false;
         return true;
     }
 
@@ -77,6 +78,9 @@ public partial class MainWindow : Window
             parts.Add($"{withoutText} PDF(s) ohne Text übersprungen");
         return parts.Count == 0 ? string.Empty : $" {string.Join(", ", parts)}.";
     }
+
+    private static string SimilaritySummary(bool unavailable)
+        => unavailable ? $" {ManualDecisionIndex.UnavailableMessage(TextEmbeddingService.DefaultModel)}" : string.Empty;
 
     private void AddOrReplaceResult(InvoiceSearchResult result)
     {
@@ -144,8 +148,9 @@ public partial class MainWindow : Window
         SyncResultsWithCache(cacheRepo);
 
         var workflow = new SearchWorkflow(
-            accountRepo, cacheRepo, new ClassificationService(),
-            account => MailAccountSession.Open(account, accountRepo, cacheRepo));
+            accountRepo, cacheRepo, new ClassificationService(progress: StatusProgress()),
+            account => MailAccountSession.Open(account, accountRepo, cacheRepo),
+            new TextEmbeddingService(progress: StatusProgress()));
         workflow.DocumentStored += AddOrReplaceResult;
         workflow.FolderInvalidated += RemoveResults;
         workflow.DocumentsRelocated += ApplyRelocations;
@@ -153,9 +158,12 @@ public partial class MainWindow : Window
         try
         {
             await workflow.RunAsync(accounts, ruleRepo.GetAll(), StatusProgress(), _cts.Token);
+            // Duplicates are only known from the database once all accounts were searched.
+            SyncResultsWithCache(cacheRepo);
 
             StatusText.Text = $"Suche abgeschlossen – {InvoiceCount} Rechnung(en) gefunden."
-                + SkippedSummary(workflow.UncheckedAttachments, workflow.PdfsWithoutText);
+                + SkippedSummary(workflow.UncheckedAttachments, workflow.PdfsWithoutText)
+                + SimilaritySummary(workflow.SimilarityUnavailable);
 
             if (workflow.MissingFolders.Count > 0)
             {
@@ -175,6 +183,7 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
+            SyncResultsWithCache(cacheRepo);
             StatusText.Text = $"Suche abgebrochen – {InvoiceCount} Rechnung(en) bisher gefunden."
                 + SkippedSummary(workflow.UncheckedAttachments, workflow.PdfsWithoutText);
         }
@@ -217,14 +226,17 @@ public partial class MainWindow : Window
         using var ruleRepo = new ClassificationRuleRepository();
         SyncResultsWithCache(cacheRepo);
 
-        var workflow = new ReclassificationWorkflow(cacheRepo, new ClassificationService());
+        var workflow = new ReclassificationWorkflow(
+            cacheRepo, new ClassificationService(progress: StatusProgress()),
+            new TextEmbeddingService(progress: StatusProgress()));
         workflow.DocumentUpdated += AddOrReplaceResult;
 
         try
         {
             await workflow.RunAsync(ruleRepo.GetAll(), StatusProgress(), _cts.Token);
             StatusText.Text = $"Neuklassifizierung abgeschlossen – {InvoiceCount} Rechnung(en)."
-                + SkippedSummary(workflow.UncheckedDocuments, workflow.WithoutText);
+                + SkippedSummary(workflow.UncheckedDocuments, workflow.WithoutText)
+                + SimilaritySummary(workflow.SimilarityUnavailable);
         }
         catch (OperationCanceledException)
         {
@@ -273,14 +285,19 @@ public partial class MainWindow : Window
         SyncResultsWithCache(cacheRepo);
 
         var workflow = new ExportWorkflow(cacheRepo);
-        workflow.DocumentExported += AddOrReplaceResult;
         workflow.Run(settings.ExportPath);
 
+        // The export date also reaches copies of the exported content, which the event does not report.
+        SyncResultsWithCache(cacheRepo);
         var failed = workflow.Failures;
         _view.Refresh();
         StatusText.Text = failed.Count == 0
             ? $"{workflow.Exported} Rechnung(en) exportiert nach \"{settings.ExportPath}\"."
             : $"{workflow.Exported} Rechnung(en) exportiert, {failed.Count} fehlgeschlagen.";
+        if (workflow.Duplicates > 0)
+            StatusText.Text += $" {workflow.Duplicates} Dublette(n) bereits exportierter Rechnungen nur als exportiert markiert.";
+        if (workflow.ForReview.Count > 0)
+            StatusText.Text += $" {workflow.ForReview.Count} Rechnung(en) mit unplausiblem Rechnungsdatum im Ordner \"{AttachmentFileService.ReviewDirectory}\".";
 
         if (failed.Count > 0)
         {
@@ -352,12 +369,7 @@ public partial class MainWindow : Window
         foreach (var result in selected)
         {
             cacheRepo.SetExcluded(result.AccountId, result.Folder, result.Uid, result.AttachmentName, exclude);
-
-            var index = _results.IndexOf(result);
-            if (index >= 0)
-            {
-                _results[index] = result with { IsExcluded = exclude };
-            }
+            UpdateCopies(result, r => r with { IsExcluded = exclude });
         }
 
         _view.Refresh();
@@ -380,13 +392,26 @@ public partial class MainWindow : Window
         foreach (var result in selected)
         {
             cacheRepo.SetClassifiedManually(result.AccountId, result.Folder, result.Uid, result.AttachmentName, isInvoice);
-            AddOrReplaceResult(result with { IsInvoice = isInvoice, ClassifiedManually = true });
+            UpdateCopies(result, r => r with { IsInvoice = isInvoice, ClassifiedManually = true });
         }
 
         _view.Refresh();
         StatusText.Text = isInvoice
             ? $"{selected.Count} Dokument(e) als Rechnung markiert."
             : $"{selected.Count} Dokument(e) als keine Rechnung markiert.";
+    }
+
+    /// <summary>
+    /// Applies a manual decision to the document and to all copies of its content in the list, as the
+    /// repository does in the database.
+    /// </summary>
+    private void UpdateCopies(InvoiceSearchResult result, Func<InvoiceSearchResult, InvoiceSearchResult> change)
+    {
+        for (var i = 0; i < _results.Count; i++)
+        {
+            if (_results[i].IsCopyOf(result))
+                _results[i] = change(_results[i]);
+        }
     }
 
     private void OnOpenAttachmentClick(object sender, RoutedEventArgs e)
@@ -448,6 +473,33 @@ public partial class MainWindow : Window
     private void OnClassificationRulesClick(object sender, RoutedEventArgs e)
     {
         var window = new ClassificationRulesWindow { Owner = this };
+        window.ShowDialog();
+    }
+
+    private void OnFileMenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, sender))
+            return;
+
+        using var cacheRepo = new DocumentCacheRepository();
+        var available = cacheRepo.HasEmbeddings(TextEmbeddingService.DefaultModel);
+        SimilarDocumentsMenuItem.IsEnabled = available;
+        SimilarDocumentsMenuItem.ToolTip = available
+            ? "Gruppen ähnlicher, anders eingestufter Dokumente gesammelt wie deine Entscheidung einordnen."
+            : $"Noch keine Embeddings des Modells \"{TextEmbeddingService.DefaultModel}\" gespeichert. " +
+              $"Neu klassifizieren berechnet sie, wenn Ollama das Modell hat (ollama pull {TextEmbeddingService.DefaultModel}).";
+    }
+
+    private void OnSimilarDocumentsClick(object sender, RoutedEventArgs e)
+    {
+        var window = new SimilarDocumentsWindow { Owner = this };
+        window.DocumentsClassified += documents =>
+        {
+            foreach (var document in documents)
+                UpdateCopies(document, r => r with { IsInvoice = document.IsInvoice, ClassifiedManually = true });
+            _view.Refresh();
+            StatusText.Text = $"{documents.Count} Dokument(e) wie ihr Vorbild eingeordnet.";
+        };
         window.ShowDialog();
     }
 

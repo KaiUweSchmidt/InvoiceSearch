@@ -37,5 +37,6 @@ public interface IMailFolderSearch
         uint? startAfterUid = null,
         uint? expectedUidValidity = null,
         IProgress<string>? progress = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        ManualDecisionIndex? manualDecisions = null);
 }

@@ -4,13 +4,19 @@ using InvoiceSearch.Models;
 namespace InvoiceSearch.Services;
 
 /// <summary>
-/// The texts of a document that classification rules are matched against.
+/// The texts of a document that classification rules are matched against. <see cref="EmbeddedEInvoice"/> is the
+/// invoice XML embedded in a ZUGFeRD/Factur-X PDF; rules do not see it, only the e-invoice reader does.
+/// <see cref="ReceivedDate"/> is the email's receipt; it helps to read an ambiguous invoice date.
+/// <see cref="SimilarDecision"/> is a hand-classified document the text strongly resembles; it is a hint for the model.
 /// </summary>
 public sealed record ClassificationInput(
     string DocumentText,
     string? From = null,
     string? Subject = null,
-    string? AttachmentName = null);
+    string? AttachmentName = null,
+    string? EmbeddedEInvoice = null,
+    DateTime? ReceivedDate = null,
+    SimilarDecision? SimilarDecision = null);
 
 /// <summary>
 /// Applies user-defined classification rules deterministically.

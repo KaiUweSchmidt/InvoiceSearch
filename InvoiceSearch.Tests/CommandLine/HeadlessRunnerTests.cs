@@ -29,6 +29,31 @@ public class HeadlessRunnerTests : WorkflowFixture
         : 0;
 
     [Fact]
+    public async Task WhenInvoiceDateIsImplausibleThenSearchAndExportLogItAndExportToReviewDirectory()
+    {
+        _search = new FakeSearch(Document(AddAccount().Id, 1) with { InvoiceDate = "2026-09-01", InvoiceIssuer = "Stadtwerke" });
+
+        Assert.Equal(ExitCode.Success, await RunAsync(SearchAndExport, ExportDirectory));
+
+        var output = _console.ToString();
+        Assert.Contains("Rechnungsdatum unplausibel: Aussteller \"Stadtwerke\", Rechnungsdatum 2026-09-01, Mail-Eingang 2026-01-20, Datei \"rechnung.pdf\"", output);
+        Assert.Contains("exportiert nach \"Zu prüfen\": Aussteller \"Stadtwerke\"", output);
+        Assert.Contains("1 wegen unplausiblem Rechnungsdatum", output);
+        Assert.Single(Directory.GetFiles(Path.Combine(ExportDirectory, AttachmentFileService.ReviewDirectory)));
+    }
+
+    [Fact]
+    public async Task WhenInvoiceDateIsPlausibleThenNothingIsLoggedAsImplausible()
+    {
+        _search = new FakeSearch(Document(AddAccount().Id, 1));
+
+        await RunAsync(SearchAndExport, ExportDirectory);
+
+        Assert.DoesNotContain("Rechnungsdatum unplausibel", _console.ToString());
+        Assert.Contains("0 wegen unplausiblem Rechnungsdatum", _console.ToString());
+    }
+
+    [Fact]
     public async Task WhenSearchAndExportSucceedThenNewInvoiceIsExported()
     {
         _search = new FakeSearch(Document(AddAccount().Id, 1)) { LastProcessedUid = 1 };

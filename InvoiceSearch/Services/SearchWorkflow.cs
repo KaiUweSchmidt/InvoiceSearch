@@ -20,8 +20,11 @@ public sealed class SearchWorkflow(
     AccountRepository accounts,
     DocumentCacheRepository cache,
     IInvoiceClassifier classifier,
-    Func<EmailAccount, IMailAccountSession> openAccount)
+    Func<EmailAccount, IMailAccountSession> openAccount,
+    ITextEmbedder? embedder = null)
 {
+    private ManualDecisionIndex? _manualDecisions;
+
     private readonly List<string> _missingFolders = [];
     private readonly List<AccountFailure> _failedAccounts = [];
 
@@ -45,6 +48,9 @@ public sealed class SearchWorkflow(
     /// <summary>Accounts that were not or only partly searched; the next search catches up.</summary>
     public IReadOnlyList<AccountFailure> FailedAccounts => _failedAccounts;
 
+    /// <summary>The embedding model was unavailable; manual decisions were not compared with new documents.</summary>
+    public bool SimilarityUnavailable => _manualDecisions?.IsUnavailable == true;
+
     public async Task RunAsync(
         IReadOnlyList<EmailAccount> accountsToSearch,
         IReadOnlyList<ClassificationRule> rules,
@@ -52,6 +58,9 @@ public sealed class SearchWorkflow(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(accountsToSearch);
+
+        if (embedder is not null)
+            _manualDecisions = await ManualDecisionIndex.LoadAsync(cache, embedder, progress, cancellationToken);
 
         foreach (var account in accountsToSearch)
         {
@@ -106,7 +115,7 @@ public sealed class SearchWorkflow(
         try
         {
             await foreach (var document in search.SearchAccountAsync(
-                account, folder, classifier, rules, lastUid, uidValidity, progress, cancellationToken))
+                account, folder, classifier, rules, lastUid, uidValidity, progress, cancellationToken, _manualDecisions))
             {
                 InvalidateCacheIfUidValidityChanged();
                 cache.SaveCachedDocument(document);

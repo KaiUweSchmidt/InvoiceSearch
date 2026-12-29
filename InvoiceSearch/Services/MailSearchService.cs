@@ -55,7 +55,8 @@ public sealed class MailSearchService : IMailFolderSearch
         uint? startAfterUid = null,
         uint? expectedUidValidity = null,
         IProgress<string>? progress = null,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        [EnumeratorCancellation] CancellationToken cancellationToken = default,
+        ManualDecisionIndex? manualDecisions = null)
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(classifier);
@@ -110,7 +111,7 @@ public sealed class MailSearchService : IMailFolderSearch
             progress?.Report($"{summaries.Count} E-Mails geladen...");
         }
 
-        var processor = new MailProcessor(classifier, classificationRules);
+        var processor = new MailProcessor(classifier, classificationRules, manualDecisions: manualDecisions);
         _processor = processor;
         var mails = summaries.Select(summary => ToMail(folder, summary)).ToList();
 

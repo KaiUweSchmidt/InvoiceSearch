@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <None Include="TestData\*.pdf" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="TestData\*.xml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

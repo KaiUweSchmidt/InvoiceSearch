@@ -106,4 +106,18 @@ public class ClassificationRuleRepositoryTests : IDisposable
     {
         Assert.Throws<ArgumentNullException>(() => new ClassificationRuleRepository(null!));
     }
-}
+
+    [Fact]
+    public void WhenSuggestionRejectedThenItIsListedOnceIgnoringCase()
+    {
+        _repo.RejectSuggestion("a@x.example");
+        _repo.RejectSuggestion("A@X.example");
+
+        Assert.Equal(["a@x.example"], _repo.GetRejectedSuggestions());
+    }
+
+    [Fact]
+    public void WhenNothingRejectedThenRejectedSuggestionsAreEmpty()
+    {
+        Assert.Empty(_repo.GetRejectedSuggestions());
+    }}

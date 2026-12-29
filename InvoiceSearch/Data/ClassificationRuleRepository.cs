@@ -38,8 +38,40 @@ public sealed class ClassificationRuleRepository : IDisposable
                 Name TEXT NOT NULL,
                 Pattern TEXT NOT NULL,
                 Action TEXT NOT NULL DEFAULT 'Exclude'
+            );
+            CREATE TABLE IF NOT EXISTS RejectedRuleSuggestions (
+                Pattern TEXT NOT NULL PRIMARY KEY COLLATE NOCASE
             )
             """;
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Returns the patterns of suggestions the user has dismissed.
+    /// </summary>
+    public List<string> GetRejectedSuggestions()
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT Pattern FROM RejectedRuleSuggestions ORDER BY Pattern";
+
+        var patterns = new List<string>();
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            patterns.Add(reader.GetString(0));
+
+        return patterns;
+    }
+
+    /// <summary>
+    /// Remembers a dismissed suggestion so it is not offered again.
+    /// </summary>
+    public void RejectSuggestion(string pattern)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pattern);
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "INSERT OR IGNORE INTO RejectedRuleSuggestions (Pattern) VALUES (@pattern)";
+        cmd.Parameters.AddWithValue("@pattern", pattern);
         cmd.ExecuteNonQuery();
     }
 

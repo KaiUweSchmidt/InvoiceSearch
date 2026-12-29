@@ -15,7 +15,8 @@ public sealed class HeadlessRunner(
     IInvoiceClassifier classifier,
     Func<EmailAccount, IMailAccountSession> openAccount,
     string? savedExportPath,
-    RunLog log)
+    RunLog log,
+    ITextEmbedder? embedder = null)
 {
     private bool _partialFailure;
 
@@ -68,7 +69,12 @@ public sealed class HeadlessRunner(
         }
 
         log.Write($"Suche gestartet, {accountList.Count} Konto/Konten.");
-        var workflow = new SearchWorkflow(accounts, cache, classifier, openAccount);
+        var workflow = new SearchWorkflow(accounts, cache, classifier, openAccount, embedder);
+        workflow.DocumentStored += document =>
+        {
+            if (document.IsInvoice && document.IsInvoiceDateImplausible)
+                log.Write($"Rechnungsdatum unplausibel: {Describe(document)}");
+        };
         await workflow.RunAsync(accountList, rules.GetAll(), new SynchronousProgress(log.Write), cancellationToken);
 
         log.Write($"Suche abgeschlossen: {workflow.InvoicesFound} neue Rechnung(en), "
@@ -91,7 +97,7 @@ public sealed class HeadlessRunner(
     private async Task ReclassifyAsync(CancellationToken cancellationToken)
     {
         log.Write("Neuklassifizierung gestartet.");
-        var workflow = new ReclassificationWorkflow(cache, classifier);
+        var workflow = new ReclassificationWorkflow(cache, classifier, embedder);
         await workflow.RunAsync(rules.GetAll(), new SynchronousProgress(log.Write), cancellationToken);
 
         log.Write($"Neuklassifizierung abgeschlossen: {workflow.Updated} Dokument(e) klassifiziert, "
@@ -107,8 +113,16 @@ public sealed class HeadlessRunner(
 
         foreach (var failure in workflow.Failures)
             log.Write($"Export fehlgeschlagen: {failure}");
+        foreach (var document in workflow.ForReview)
+            log.Write($"Rechnungsdatum unplausibel, exportiert nach \"{AttachmentFileService.ReviewDirectory}\": {Describe(document)}");
         log.Write($"Export abgeschlossen: {workflow.Exported} Rechnung(en) exportiert, {workflow.Failures.Count} fehlgeschlagen, "
-            + $"{workflow.WithoutContent} ohne gespeicherten Inhalt übersprungen.");
+            + $"{workflow.WithoutContent} ohne gespeicherten Inhalt übersprungen, "
+            + $"{workflow.Duplicates} Dublette(n) bereits exportierter Rechnungen nur markiert, "
+            + $"{workflow.ForReview.Count} wegen unplausiblem Rechnungsdatum nach \"{AttachmentFileService.ReviewDirectory}\".");
         _partialFailure |= workflow.Failures.Count > 0;
     }
+
+    private static string Describe(InvoiceSearchResult document) =>
+        $"Aussteller \"{document.InvoiceIssuer ?? document.From}\", Rechnungsdatum {document.InvoiceDate}, "
+        + $"Mail-Eingang {document.ReceivedDate:yyyy-MM-dd}, Datei \"{document.AttachmentName}\"";
 }

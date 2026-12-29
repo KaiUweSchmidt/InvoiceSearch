@@ -79,6 +79,40 @@ public class MailProcessorTests
     }
 
     [Fact]
+    public async Task WhenAttachmentIsClassifiedThenClassifierGetsReceiptOfTheEmail()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+
+        await CollectAsync(processor, [Mail(1, Text("rechnung.txt", "Rechnung Nr. 1"))]);
+
+        Assert.Equal(new DateTime(2026, 1, 20), Assert.Single(classifier.Inputs).ReceivedDate);
+    }
+
+    [Fact]
+    public async Task WhenClassifierMarksAmountUncertainThenCachedDocumentKeepsTheMark()
+    {
+        var processor = new MailProcessor(new FakeClassifier(_ => s_invoice with { IsAmountUncertain = true }), rules: null);
+
+        var documents = await CollectAsync(processor, [Mail(1, Text("rechnung.txt", "Rechnung Nr. 1"))]);
+
+        Assert.True(Assert.Single(documents).IsAmountUncertain);
+    }
+
+    [Fact]
+    public async Task WhenClassifierMarksIssuerAndNumberUncertainThenCachedDocumentKeepsTheMarks()
+    {
+        var processor = new MailProcessor(
+            new FakeClassifier(_ => s_invoice with { IsIssuerUncertain = true, IsInvoiceNumberUncertain = true }), rules: null);
+
+        var documents = await CollectAsync(processor, [Mail(1, Text("rechnung.txt", "Rechnung Nr. 1"))]);
+
+        var document = Assert.Single(documents);
+        Assert.True(document.IsIssuerUncertain);
+        Assert.True(document.IsInvoiceNumberUncertain);
+    }
+
+    [Fact]
     public void WhenNumberedNameIsAlreadyTakenThenNextFreeNumberIsUsed()
     {
         var names = MailProcessor.WithUniqueNames(
@@ -279,5 +313,272 @@ public class MailProcessorTests
             [Mail(3, Text("c.txt", "Rechnung C")), Mail(1, Text("a.txt", "offline"))]));
 
         Assert.Null(processor.LastCompletedUid);
+    }
+
+    private sealed class UnreachableOllamaHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => throw new HttpRequestException("Connection refused");
+    }
+
+    [Fact]
+    public async Task WhenXmlAttachmentIsEInvoiceThenItIsCachedAsInvoiceWithoutOllama()
+    {
+        var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));
+        var processor = new MailProcessor(classifier, rules: null);
+        byte[] data = [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(EInvoiceReaderTests.UblInvoice)];
+
+        var document = Assert.Single(await CollectAsync(processor, [Mail(1, Binary("xrechnung.xml", data))]));
+
+        Assert.True(document.IsInvoice);
+        Assert.Equal(399.80m, document.InvoiceAmount);
+        Assert.Equal("2026-11-03", document.InvoiceDate);
+        Assert.Equal("Muster Haustechnik GmbH & Co. KG", document.InvoiceIssuer);
+        Assert.Equal(EInvoiceReader.MatchedRuleName, document.MatchedRule);
+        Assert.Equal("RE-2026-0815", document.InvoiceNumber);
+        Assert.Equal(0, processor.UncheckedAttachments);
+    }
+
+    [Fact]
+    public async Task WhenXmlAttachmentIsMicrosoftXRechnungThenItIsCachedAsInvoiceWithoutOllama()
+    {
+        var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));
+        var processor = new MailProcessor(classifier, rules: null);
+        var data = Encoding.UTF8.GetBytes(EInvoiceReaderTests.MicrosoftInvoice);
+
+        var document = Assert.Single(await CollectAsync(processor,
+            [Mail(1, Binary("Microsoft_Deutschland_GmbH_DE-TI2600000042.xml", data))]));
+
+        Assert.True(document.IsInvoice);
+        Assert.Equal(15.16m, document.InvoiceAmount);
+        Assert.Equal("2026-12-20", document.InvoiceDate);
+        Assert.Equal("DE-TI2600000042", document.InvoiceNumber);
+        Assert.Equal(EInvoiceReader.MatchedRuleName, document.MatchedRule);
+    }
+
+    private static async Task<List<string>> MessagesAsync(MailProcessor processor, params MailToProcess[] mails)
+    {
+        var messages = new List<string>();
+        await foreach (var _ in processor.ProcessAsync(7, mails, new SynchronousProgress(messages.Add)))
+        {
+        }
+
+        return messages;
+    }
+
+    [Fact]
+    public async Task WhenModelRejectsAttachmentThenTheReasonIsReported()
+    {
+        var processor = new MailProcessor(new FakeClassifier(_ => new InvoiceAnalysis(false, null, null, null)), rules: null);
+
+        var messages = await MessagesAsync(processor, Mail(1, Text("info.txt", "Newsletter")));
+
+        Assert.Contains("Anhang \"info.txt\" ist keine Rechnung laut Modell.", messages);
+    }
+
+    [Fact]
+    public async Task WhenExcludeRuleRejectsAttachmentThenTheRuleIsReported()
+    {
+        var rules = new List<ClassificationRule> { new() { Name = "Werbung", Pattern = "Newsletter" } };
+        var processor = new MailProcessor(ClassifierByText(), rules);
+
+        var messages = await MessagesAsync(processor, Mail(1, Text("info.txt", "Newsletter")));
+
+        Assert.Contains("Anhang \"info.txt\" ist keine Rechnung laut Regel \"Werbung\".", messages);
+    }
+
+    [Fact]
+    public async Task WhenModelRejectsWithHintThenTheHintIsReported()
+    {
+        var processor = new MailProcessor(
+            new FakeClassifier(_ => new InvoiceAnalysis(false, null, null, null) { MatchedRule = "Ähnlich wie \"a.pdf\" (manuell, 92 %)" }),
+            rules: null);
+
+        var messages = await MessagesAsync(processor, Mail(1, Text("info.txt", "Newsletter")));
+
+        Assert.Contains("Anhang \"info.txt\" ist keine Rechnung laut Modell (Ähnlich wie \"a.pdf\" (manuell, 92 %)).", messages);
+    }
+
+    [Fact]
+    public async Task WhenAttachmentIsInvoiceThenNoRejectionIsReported()
+    {
+        var processor = new MailProcessor(ClassifierByText(), rules: null);
+
+        var messages = await MessagesAsync(processor, Mail(1, Text("rechnung.txt", "Rechnung Nr. 1")));
+
+        Assert.DoesNotContain(messages, m => m.Contains("keine Rechnung"));
+    }
+
+    [Fact]
+    public async Task WhenAttachmentIsNotCheckedThenTheReasonIsReported()
+    {
+        var processor = new MailProcessor(new FakeClassifier(_ => null), rules: null);
+
+        var messages = await MessagesAsync(processor,
+            Mail(1, Text("a.txt", "Rechnung")),
+            Mail(2, new AttachmentSource("leer.pdf", _ => Task.FromResult<MimePart?>(null))),
+            Mail(3, Binary("kaputt.pdf", Encoding.ASCII.GetBytes("%PDF-1.7 kaputt"))),
+            Mail(4, Binary("scan.pdf", CreatePdf(text: null))));
+
+        Assert.Contains($"Anhang \"a.txt\" wird nicht geprüft: {MailProcessor.NoAnswerReason}.", messages);
+        Assert.Contains("Anhang \"leer.pdf\" hat keinen Inhalt und wird nicht geprüft.", messages);
+        Assert.Contains("Anhang \"kaputt.pdf\" ist nicht lesbar und wird nicht geprüft.", messages);
+        Assert.Contains("Anhang \"scan.pdf\" ist ein PDF ohne Text und wird übersprungen.", messages);
+    }
+
+    [Fact]
+    public async Task WhenPdfEmbedsFacturXThenItIsCachedAsInvoiceWithoutOllama()
+    {
+        var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));
+        var processor = new MailProcessor(classifier, rules: null);
+        var pdf = EmbeddedFilePdf.Create("Rechnung 2026-4711", "factur-x.xml", Encoding.UTF8.GetBytes(EInvoiceReaderTests.CiiInvoice));
+
+        var document = Assert.Single(await CollectAsync(processor, [Mail(1, Binary("rechnung.pdf", pdf))]));
+
+        Assert.True(document.IsInvoice);
+        Assert.Equal(1234.49m, document.InvoiceAmount);
+        Assert.Equal("2026-12-05", document.InvoiceDate);
+        Assert.Equal("Beispiel Bürobedarf AG", document.InvoiceIssuer);
+        Assert.Equal("2026-4711", document.InvoiceNumber);
+        Assert.Equal(EInvoiceReader.MatchedRuleName, document.MatchedRule);
+        Assert.Contains("Rechnung 2026-4711", document.DocumentText);
+        Assert.Equal(pdf, document.AttachmentData);
+    }
+
+    [Fact]
+    public async Task WhenPdfWithoutTextEmbedsEInvoiceThenItIsClassifiedNotCountedAsScan()
+    {
+        var classifier = new ClassificationService(new HttpClient(new UnreachableOllamaHandler()));
+        var processor = new MailProcessor(classifier, rules: null);
+        var pdf = EmbeddedFilePdf.Create("", "zugferd-invoice.xml", Encoding.UTF8.GetBytes(EInvoiceReaderTests.UblInvoice));
+
+        var document = Assert.Single(await CollectAsync(processor, [Mail(1, Binary("scan.pdf", pdf))]));
+
+        Assert.True(document.IsInvoice);
+        Assert.Equal(399.80m, document.InvoiceAmount);
+        Assert.Equal(0, processor.PdfsWithoutText);
+    }
+
+    [Fact]
+    public async Task WhenPdfHasNoEmbeddedEInvoiceThenClassifierGetsNone()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+
+        await CollectAsync(processor, [Mail(1, Binary("rechnung.pdf", CreatePdf("Rechnung 2026-17")))]);
+
+        Assert.Null(Assert.Single(classifier.Inputs).EmbeddedEInvoice);
+    }
+
+    [Fact]
+    public async Task WhenAttachmentExceedsSizeLimitThenItIsCachedUncheckedWithoutDataAndProcessingContinues()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null, maxAttachmentBytes: 1000);
+        var messages = new List<string>();
+        var tooLarge = new byte[1001];
+        Array.Fill(tooLarge, (byte)'R');
+
+        var documents = new List<CachedDocument>();
+        await foreach (var document in processor.ProcessAsync(
+            7, [Mail(1, Binary("riesig.pdf", tooLarge)), Mail(2, Text("b.txt", "Rechnung B"))], new SynchronousProgress(messages.Add)))
+        {
+            documents.Add(document);
+        }
+
+        Assert.Equal(2, documents.Count);
+        Assert.Equal("riesig.pdf", documents[0].AttachmentName);
+        Assert.False(documents[0].IsInvoice);
+        Assert.Empty(documents[0].AttachmentData);
+        Assert.Empty(documents[0].DocumentText);
+        Assert.True(documents[1].IsInvoice);
+        Assert.Equal(1, processor.UncheckedAttachments);
+        Assert.Equal(2u, processor.LastCompletedUid);
+        Assert.Equal("Rechnung B", Assert.Single(classifier.Inputs).DocumentText);
+        Assert.Contains(messages, m => m.Contains("riesig.pdf") && m.Contains("nicht geprüft"));
+    }
+
+    [Fact]
+    public async Task WhenAttachmentIsExactlyAtSizeLimitThenItIsClassified()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null, maxAttachmentBytes: 1000);
+        var content = "Rechnung " + new string('x', 991);
+
+        var document = Assert.Single(await CollectAsync(processor, [Mail(1, Binary("rechnung.txt", Encoding.ASCII.GetBytes(content)))]));
+
+        Assert.True(document.IsInvoice);
+        Assert.Equal(1000, document.AttachmentData.Length);
+        Assert.Equal(content, Assert.Single(classifier.Inputs).DocumentText);
+        Assert.Equal(0, processor.UncheckedAttachments);
+    }
+
+    [Fact]
+    public async Task WhenBase64AttachmentIsLargerEncodedThanLimitThenDecodedSizeCounts()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null, maxAttachmentBytes: 1000);
+        var data = Encoding.ASCII.GetBytes("Rechnung " + new string('x', 991));
+        var encoded = Encoding.ASCII.GetBytes(Convert.ToBase64String(data, Base64FormattingOptions.InsertLineBreaks));
+        var part = new MimePart("text", "plain")
+        {
+            Content = new MimeContent(new MemoryStream(encoded), ContentEncoding.Base64),
+            ContentTransferEncoding = ContentEncoding.Base64
+        };
+
+        var document = Assert.Single(await CollectAsync(processor,
+            [Mail(1, new AttachmentSource("rechnung.txt", _ => Task.FromResult<MimePart?>(part)))]));
+
+        Assert.True(encoded.Length > 1000);
+        Assert.True(document.IsInvoice);
+        Assert.Equal(data, document.AttachmentData);
+    }
+
+    [Fact]
+    public async Task WhenPdfIsZipBombThenItIsCachedUncheckedAndProcessingContinues()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+        var bomb = EmbeddedFilePdf.CreateWithEncodedContent(
+            "FlateDecode", EmbeddedFilePdf.DeflatedZeros(PdfTextExtractor.MaxDecodedBytes + 1024 * 1024));
+
+        var documents = await CollectAsync(processor, [Mail(1, Binary("bombe.pdf", bomb)), Mail(2, Text("b.txt", "Rechnung B"))]);
+
+        Assert.Equal(2, documents.Count);
+        Assert.False(documents[0].IsInvoice);
+        Assert.Equal(bomb, documents[0].AttachmentData);
+        Assert.True(documents[1].IsInvoice);
+        Assert.Equal(1, processor.UncheckedAttachments);
+        Assert.Single(classifier.Inputs);
+    }
+
+    [Fact]
+    public async Task WhenPdfHasXrefStreamBombThenItIsCachedUncheckedAndProcessingContinues()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+        var bomb = EmbeddedFilePdf.CreateWithXrefStream(
+            "Rechnung A", "anhang.xml", "Anhang"u8.ToArray(),
+            deflatedXref: EmbeddedFilePdf.DeflatedZeros(PdfTextExtractor.MaxDecodedBytes + 1024 * 1024));
+
+        var documents = await CollectAsync(processor, [Mail(1, Binary("bombe.pdf", bomb)), Mail(2, Text("b.txt", "Rechnung B"))]);
+
+        Assert.Equal(2, documents.Count);
+        Assert.False(documents[0].IsInvoice);
+        Assert.Equal(bomb, documents[0].AttachmentData);
+        Assert.True(documents[1].IsInvoice);
+        Assert.Equal(1, processor.UncheckedAttachments);
+        Assert.Single(classifier.Inputs);
+    }
+
+    [Fact]
+    public async Task WhenXmlAttachmentIsNamedFacturXThenItIsNotTreatedAsEmbedded()
+    {
+        var classifier = ClassifierByText();
+        var processor = new MailProcessor(classifier, rules: null);
+
+        await CollectAsync(processor, [Mail(1, Text("factur-x.xml", "Rechnung"))]);
+
+        Assert.Null(Assert.Single(classifier.Inputs).EmbeddedEInvoice);
     }
 }

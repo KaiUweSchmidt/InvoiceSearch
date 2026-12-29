@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Klassifikationsregeln verwalten"
-        Height="400" Width="620"
+        Height="600" Width="620"
         WindowStartupLocation="CenterOwner"
         ResizeMode="CanResizeWithGrip">
     <DockPanel Margin="12">
@@ -14,14 +14,44 @@
             <Button Content="Schließen" Width="100" Height="28" Click="OnCloseClick"/>
         </StackPanel>
 
-        <ListView x:Name="RuleList" SelectionMode="Single" MouseDoubleClick="OnEditDoubleClick">
-            <ListView.View>
-                <GridView>
-                    <GridViewColumn Header="Name" Width="160" DisplayMemberBinding="{Binding Name}"/>
-                    <GridViewColumn Header="Muster" Width="220" DisplayMemberBinding="{Binding Pattern}"/>
-                    <GridViewColumn Header="Aktion" Width="120" DisplayMemberBinding="{Binding Action}"/>
-                </GridView>
-            </ListView.View>
-        </ListView>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="2*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <ListView x:Name="RuleList" SelectionMode="Single" MouseDoubleClick="OnEditDoubleClick">
+                <ListView.View>
+                    <GridView>
+                        <GridViewColumn Header="Name" Width="160" DisplayMemberBinding="{Binding Name}"/>
+                        <GridViewColumn Header="Muster" Width="220" DisplayMemberBinding="{Binding Pattern}"/>
+                        <GridViewColumn Header="Aktion" Width="120" DisplayMemberBinding="{Binding Action}"/>
+                    </GridView>
+                </ListView.View>
+            </ListView>
+
+            <StackPanel Grid.Row="1" Margin="0,12,0,4">
+                <TextBlock FontWeight="SemiBold" Text="Vorschläge aus deinen manuellen Entscheidungen"/>
+                <TextBlock TextWrapping="Wrap" Foreground="#595959"
+                           Text="Absender, deren Dokumente du mehrfach von Hand als „keine Rechnung“ eingeordnet hast. Bestätigte Rechnungen (von Hand als Rechnung eingeordnet oder exportiert) werden nie getroffen."/>
+            </StackPanel>
+
+            <DockPanel Grid.Row="2">
+                <StackPanel DockPanel.Dock="Right" Margin="8,0,0,0">
+                    <Button Content="Übernehmen…" Width="100" Height="28" Click="OnAcceptSuggestionClick" Margin="0,0,0,8"/>
+                    <Button Content="Verwerfen" Width="100" Height="28" Click="OnRejectSuggestionClick"/>
+                </StackPanel>
+                <ListView x:Name="SuggestionList" SelectionMode="Single" MouseDoubleClick="OnAcceptSuggestionDoubleClick">
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Header="Muster" Width="220" DisplayMemberBinding="{Binding Pattern}"/>
+                            <GridViewColumn Header="Manuell ausgeschlossen" Width="140" DisplayMemberBinding="{Binding ManualCount}"/>
+                            <GridViewColumn Header="Weitere Rechnungen getroffen" Width="170" DisplayMemberBinding="{Binding CollateralCount}"/>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+            </DockPanel>
+        </Grid>
     </DockPanel>
 </Window>
