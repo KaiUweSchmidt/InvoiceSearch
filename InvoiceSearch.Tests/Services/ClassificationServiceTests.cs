@@ -205,7 +205,8 @@ public class ClassificationServiceTests
     [Fact]
     public async Task WhenOllamaAnswersWithServerErrorThenHttpRequestExceptionIsThrown()
     {
-        var service = new ClassificationService(new HttpClient(new StatusHandler(HttpStatusCode.InternalServerError)));
+        var service = new ClassificationService(
+            new HttpClient(new StatusHandler(HttpStatusCode.InternalServerError)), retryDelays: []);
 
         await Assert.ThrowsAsync<HttpRequestException>(
             () => service.AnalyzeDocumentAsync(new ClassificationInput("Stadtwerke Rechnung"), []));
