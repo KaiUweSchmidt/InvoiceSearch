@@ -191,9 +191,14 @@ public sealed class ClassificationService : IInvoiceClassifier
         };
 
         var json = JsonSerializer.Serialize(request);
-        using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        using var response = await OllamaRetry.SendAsync(
-            () => _httpClient.PostAsync(_endpoint, content, cancellationToken), _retryDelays, _progress, cancellationToken);
+        // A content per attempt: nothing then depends on whether it can be sent a second time.
+        async Task<HttpResponseMessage> PostAsync()
+        {
+            using var content = new StringContent(json, Encoding.UTF8, "application/json");
+            return await _httpClient.PostAsync(_endpoint, content, cancellationToken);
+        }
+
+        using var response = await OllamaRetry.SendAsync(PostAsync, _retryDelays, _progress, cancellationToken);
         response.EnsureSuccessStatusCode();
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);

@@ -18,14 +18,17 @@ public class OllamaRetryTests
     {
         public int CallCount { get; private set; }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public List<string> Bodies { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Bodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
             var status = outcomes[Math.Min(CallCount++, outcomes.Length - 1)]
                 ?? throw new HttpRequestException("Connection reset");
-            return Task.FromResult(new HttpResponseMessage(status)
+            return new HttpResponseMessage(status)
             {
                 Content = new StringContent(answer, Encoding.UTF8, "application/json")
-            });
+            };
         }
     }
 
@@ -62,6 +65,20 @@ public class OllamaRetryTests
 
         Assert.NotNull(result);
         Assert.Equal(2, handler.CallCount);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(null)]
+    public async Task WhenGenerateIsRepeatedThenTheSameRequestBodyIsSentAgain(HttpStatusCode? failure)
+    {
+        var handler = new SequenceHandler(GenerateAnswer, failure, HttpStatusCode.OK);
+
+        await ClassifyAsync(handler);
+
+        Assert.Equal(2, handler.Bodies.Count);
+        Assert.Contains("Stadtwerke Rechnung", handler.Bodies[0]);
+        Assert.Equal(handler.Bodies[0], handler.Bodies[1]);
     }
 
     [Theory]
