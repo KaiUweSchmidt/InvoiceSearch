@@ -4,6 +4,9 @@ Alle nennenswerten Änderungen für Anwender. Neueste Version oben.
 
 ## Unveröffentlicht
 
+### Behoben
+- **Versionsnummer der Kommandozeile:** `InvoiceSearch.Cli.exe` trägt jetzt dieselbe Versionsnummer wie die App, statt immer `1.0.0` zu melden.
+
 ## 1.3.0 (2026-12-29)
 
 ### Neu
