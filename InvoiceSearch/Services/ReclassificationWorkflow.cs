@@ -48,10 +48,14 @@ public sealed class ReclassificationWorkflow(
                     break;
                 case DocumentReclassifier.Outcome.Unchecked:
                     UncheckedDocuments++;
+                    progress?.Report($"\"{documents[i].AttachmentName}\" bleibt unverändert: {MailProcessor.NoAnswerReason}.");
                     break;
                 case DocumentReclassifier.Outcome.Updated:
                     Updated++;
-                    DocumentUpdated?.Invoke(result.Updated!);
+                    var updated = result.Updated!;
+                    if (!updated.IsInvoice)
+                        progress?.Report(MailProcessor.RejectionMessage(updated.AttachmentName, updated.MatchedRule, rules));
+                    DocumentUpdated?.Invoke(updated);
                     break;
             }
         }

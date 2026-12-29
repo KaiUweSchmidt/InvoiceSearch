@@ -52,4 +52,17 @@ public class ReclassificationWorkflowTests : WorkflowFixture
 
         Assert.Equal(1, workflow.UncheckedDocuments);
     }
+
+    [Fact]
+    public async Task WhenDocumentIsReclassifiedAsNonInvoiceThenTheReasonIsReported()
+    {
+        Cache.SaveCachedDocument(Document(AddAccount().Id, 1));
+        var workflow = new ReclassificationWorkflow(Cache,
+            new FakeClassifier(() => new InvoiceAnalysis(false, null, null, null) { MatchedRule = "Werbung" }));
+        var messages = new List<string>();
+
+        await workflow.RunAsync([new ClassificationRule { Name = "Werbung", Pattern = "Newsletter" }], new SynchronousProgress(messages.Add));
+
+        Assert.Contains("Anhang \"rechnung.pdf\" ist keine Rechnung laut Regel \"Werbung\".", messages);
+    }
 }

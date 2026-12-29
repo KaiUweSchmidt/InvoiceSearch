@@ -165,6 +165,23 @@ public sealed class MailProcessor
         }
     }
 
+    /// <summary>Why the classifier returned no analysis: the text is empty or the model's answer was unusable.</summary>
+    public const string NoAnswerReason = "keine verwertbare Antwort der Klassifizierung";
+
+    /// <summary>
+    /// Log line naming why a document is no invoice, so that a missed invoice can be traced: an Exclude rule decided
+    /// without asking the model, otherwise the model did, possibly with a hint (the matched rule's label).
+    /// </summary>
+    public static string RejectionMessage(string attachmentName, string? matchedRule, IReadOnlyList<ClassificationRule>? rules)
+    {
+        var isExcludeRule = matchedRule is not null && rules is not null && rules.Any(r =>
+            r.Action == ClassificationRuleMatcher.ExcludeAction && r.Name == matchedRule);
+        var reason = isExcludeRule ? $"Regel \"{matchedRule}\""
+            : matchedRule is not null ? $"Modell ({matchedRule})"
+            : "Modell";
+        return $"Anhang \"{attachmentName}\" ist keine Rechnung laut {reason}.";
+    }
+
     private async Task<CachedDocument> ProcessAttachmentAsync(
         int accountId, MailToProcess mail, AttachmentSource attachment, IProgress<string>? progress,
         CancellationToken cancellationToken)
@@ -184,6 +201,7 @@ public sealed class MailProcessor
         if (part?.Content is null)
         {
             UncheckedAttachments++;
+            progress?.Report($"Anhang \"{attachment.FileName}\" hat keinen Inhalt und wird nicht geprüft.");
             return document;
         }
 
@@ -207,6 +225,7 @@ public sealed class MailProcessor
         {
             // Broken attachments come from arbitrary senders; PdfPig throws various exception types.
             UncheckedAttachments++;
+            progress?.Report($"Anhang \"{attachment.FileName}\" ist nicht lesbar und wird nicht geprüft.");
             return document with { AttachmentData = data };
         }
 
@@ -217,6 +236,7 @@ public sealed class MailProcessor
         if (string.IsNullOrWhiteSpace(text) && isPdf && embeddedEInvoice is null)
         {
             PdfsWithoutText++;
+            progress?.Report($"Anhang \"{attachment.FileName}\" ist ein PDF ohne Text und wird übersprungen.");
             return document;
         }
 
@@ -235,8 +255,12 @@ public sealed class MailProcessor
         if (analysis is null)
         {
             UncheckedAttachments++;
+            progress?.Report($"Anhang \"{attachment.FileName}\" wird nicht geprüft: {NoAnswerReason}.");
             return document;
         }
+
+        if (!analysis.IsInvoice)
+            progress?.Report(RejectionMessage(attachment.FileName, analysis.MatchedRule, _rules));
 
         return document with
         {
