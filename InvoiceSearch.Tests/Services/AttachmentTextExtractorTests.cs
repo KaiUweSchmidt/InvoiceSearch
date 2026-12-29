@@ -72,6 +72,51 @@ public class AttachmentTextExtractorTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WhenTextIsUtf16WithoutBomThenItIsDecoded(bool bigEndian)
+    {
+        const string text = "Rechnung über 12,50 €\r\nGröße: Übermaß";
+        var encoding = bigEndian ? Encoding.BigEndianUnicode : Encoding.Unicode;
+        var data = encoding.GetBytes(text);
+
+        Assert.Equal(text, AttachmentTextExtractor.DecodeText(data, null));
+        Assert.Equal(text, AttachmentTextExtractor.ExtractText("rechnung.txt", data, null));
+        Assert.Equal(encoding, AttachmentTextExtractor.DetectUtf16WithoutBom(data));
+    }
+
+    [Fact]
+    public void WhenUtf16TextEndsWithNullCharacterThenItIsStillDetected()
+    {
+        var data = Encoding.Unicode.GetBytes(new string('A', 200) + "\0");
+
+        Assert.Equal(Encoding.Unicode, AttachmentTextExtractor.DetectUtf16WithoutBom(data));
+    }
+
+    [Fact]
+    public void WhenCharsetIsGivenThenItWinsOverUtf16Detection()
+    {
+        var data = Encoding.Unicode.GetBytes("AB");
+
+        Assert.Equal("A\0B\0", AttachmentTextExtractor.DecodeText(data, "utf-8"));
+    }
+
+    [Theory]
+    [InlineData(new byte[] { })]
+    [InlineData(new byte[] { 0x41 })]
+    [InlineData(new byte[] { 0x41, 0x00, 0x42 })] // odd length
+    [InlineData(new byte[] { 0x52, 0x65, 0x63, 0x68 })] // UTF-8
+    [InlineData(new byte[] { 0x47, 0x72, 0xF6, 0xDF, 0x65, 0x80 })] // Windows-1252
+    [InlineData(new byte[] { 0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0x08, 0x09, 0x9A, 0x7F })] // scattered null byte
+    [InlineData(new byte[] { 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00 })] // nulls on both sides
+    [InlineData(new byte[] { 0xFF, 0xFE, 0x41, 0x00 })] // byte order mark
+    [InlineData(new byte[] { 0xFE, 0xFF, 0x00, 0x41 })] // byte order mark
+    public void WhenDataIsNoUtf16WithoutBomThenItIsNotDetected(byte[] data)
+    {
+        Assert.Null(AttachmentTextExtractor.DetectUtf16WithoutBom(data));
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("utf-8")]
     public void WhenTextHasUtf8BomThenBomIsNotPartOfText(string? charset)

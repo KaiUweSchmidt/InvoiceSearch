@@ -312,6 +312,33 @@ public class DocumentReclassifierTests : IDisposable
         Assert.Equal("Rechnung 4711", _cache.GetDocumentText(1, "INBOX", 5, "rechnung.pdf"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhenCachedTextAttachmentIsUtf16WithoutBomThenTextIsRepaired(bool bigEndian)
+    {
+        var data = (bigEndian ? Encoding.BigEndianUnicode : Encoding.Unicode).GetBytes("Rechnung über 5 €");
+        var document = Store("R e c h n u n g", data: data, name: "rechnung.txt");
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(true, 5m, null, null));
+
+        await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Equal("Rechnung über 5 €", Assert.Single(classifier.Inputs).DocumentText);
+        Assert.Equal("Rechnung über 5 €", _cache.GetDocumentText(1, "INBOX", 5, "rechnung.txt"));
+    }
+
+    [Fact]
+    public async Task WhenCachedTextAttachmentIsNoUtf16ThenCachedTextIsKept()
+    {
+        var document = Store("Gespeicherter Text", data: Encoding.UTF8.GetBytes("Anderer Text"), name: "rechnung.txt");
+        var classifier = new FakeClassifier(_ => new InvoiceAnalysis(false, null, null, null));
+
+        await new DocumentReclassifier(classifier, _cache).ReclassifyAsync(document, [], default);
+
+        Assert.Equal("Gespeicherter Text", Assert.Single(classifier.Inputs).DocumentText);
+        Assert.Equal("Gespeicherter Text", _cache.GetDocumentText(1, "INBOX", 5, "rechnung.txt"));
+    }
+
     [Fact]
     public async Task WhenDocumentLivesInOtherFolderThenItsTextAndRowAreUsed()
     {
