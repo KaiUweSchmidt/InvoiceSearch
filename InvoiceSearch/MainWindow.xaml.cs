@@ -476,6 +476,33 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
+    private void OnFileMenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, sender))
+            return;
+
+        using var cacheRepo = new DocumentCacheRepository();
+        var available = cacheRepo.HasEmbeddings(TextEmbeddingService.DefaultModel);
+        SimilarDocumentsMenuItem.IsEnabled = available;
+        SimilarDocumentsMenuItem.ToolTip = available
+            ? "Gruppen ähnlicher, anders eingestufter Dokumente gesammelt wie deine Entscheidung einordnen."
+            : $"Noch keine Embeddings des Modells \"{TextEmbeddingService.DefaultModel}\" gespeichert. " +
+              $"Neu klassifizieren berechnet sie, wenn Ollama das Modell hat (ollama pull {TextEmbeddingService.DefaultModel}).";
+    }
+
+    private void OnSimilarDocumentsClick(object sender, RoutedEventArgs e)
+    {
+        var window = new SimilarDocumentsWindow { Owner = this };
+        window.DocumentsClassified += documents =>
+        {
+            foreach (var document in documents)
+                UpdateCopies(document, r => r with { IsInvoice = document.IsInvoice, ClassifiedManually = true });
+            _view.Refresh();
+            StatusText.Text = $"{documents.Count} Dokument(e) wie ihr Vorbild eingeordnet.";
+        };
+        window.ShowDialog();
+    }
+
     private void OnFilterChanged(object sender, RoutedEventArgs e)
     {
         InvoiceColumn.Visibility = ShowNonInvoicesBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
