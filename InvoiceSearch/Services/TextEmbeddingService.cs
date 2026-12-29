@@ -40,18 +40,30 @@ public sealed class TextEmbeddingService : ITextEmbedder
 
     private readonly HttpClient _httpClient;
     private readonly string _endpoint;
+    private readonly IReadOnlyList<TimeSpan> _retryDelays;
+    private readonly IProgress<string>? _progress;
 
-    public TextEmbeddingService(string endpoint = DefaultEndpoint, string model = DefaultModel)
-        : this(s_httpClient, endpoint, model)
+    /// <param name="progress">Receives a message before a failed request is repeated.</param>
+    public TextEmbeddingService(
+        string endpoint = DefaultEndpoint, string model = DefaultModel, IProgress<string>? progress = null)
+        : this(s_httpClient, endpoint, model, progress: progress)
     {
     }
 
-    public TextEmbeddingService(HttpClient httpClient, string endpoint = DefaultEndpoint, string model = DefaultModel)
+    /// <param name="retryDelays">Pauses before repeating a failed request; <c>null</c> for the defaults.</param>
+    public TextEmbeddingService(
+        HttpClient httpClient,
+        string endpoint = DefaultEndpoint,
+        string model = DefaultModel,
+        IReadOnlyList<TimeSpan>? retryDelays = null,
+        IProgress<string>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         _httpClient = httpClient;
         _endpoint = endpoint;
         Model = model;
+        _retryDelays = retryDelays ?? OllamaRetry.DefaultDelays;
+        _progress = progress;
     }
 
     public string Model { get; }
@@ -60,8 +72,10 @@ public sealed class TextEmbeddingService : ITextEmbedder
     {
         ArgumentNullException.ThrowIfNull(text);
 
-        using var response = await _httpClient.PostAsJsonAsync(
-            _endpoint, new EmbedRequest(Model, Shorten(text)), cancellationToken);
+        var request = new EmbedRequest(Model, Shorten(text));
+        using var response = await OllamaRetry.SendAsync(
+            () => _httpClient.PostAsJsonAsync(_endpoint, request, cancellationToken),
+            _retryDelays, _progress, cancellationToken);
         response.EnsureSuccessStatusCode();
 
         var answer = await response.Content.ReadFromJsonAsync<EmbedResponse>(cancellationToken);

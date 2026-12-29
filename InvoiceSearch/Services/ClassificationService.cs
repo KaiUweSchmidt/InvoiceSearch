@@ -71,18 +71,30 @@ public sealed class ClassificationService : IInvoiceClassifier
     private readonly HttpClient _httpClient;
     private readonly string _endpoint;
     private readonly string _model;
+    private readonly IReadOnlyList<TimeSpan> _retryDelays;
+    private readonly IProgress<string>? _progress;
 
-    public ClassificationService(string endpoint = DefaultEndpoint, string model = DefaultModel)
-        : this(s_httpClient, endpoint, model)
+    /// <param name="progress">Receives a message before a failed request is repeated.</param>
+    public ClassificationService(
+        string endpoint = DefaultEndpoint, string model = DefaultModel, IProgress<string>? progress = null)
+        : this(s_httpClient, endpoint, model, progress: progress)
     {
     }
 
-    public ClassificationService(HttpClient httpClient, string endpoint = DefaultEndpoint, string model = DefaultModel)
+    /// <param name="retryDelays">Pauses before repeating a failed request; <c>null</c> for the defaults.</param>
+    public ClassificationService(
+        HttpClient httpClient,
+        string endpoint = DefaultEndpoint,
+        string model = DefaultModel,
+        IReadOnlyList<TimeSpan>? retryDelays = null,
+        IProgress<string>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         _httpClient = httpClient;
         _endpoint = endpoint;
         _model = model;
+        _retryDelays = retryDelays ?? OllamaRetry.DefaultDelays;
+        _progress = progress;
     }
 
     /// <summary>
@@ -101,7 +113,8 @@ public sealed class ClassificationService : IInvoiceClassifier
     /// extracts amount, date, issuer and invoice number. An e-invoice (UBL or CII XML, as document text or embedded in a
     /// ZUGFeRD/Factur-X PDF) is read directly instead of asking the LLM. Without a matching rule the e-invoice or the LLM decides.
     /// Returns <c>null</c> if the document text is empty (and no e-invoice is embedded) or the response cannot be parsed.
-    /// HTTP errors and timeouts are thrown (<see cref="HttpRequestException"/>, <see cref="TaskCanceledException"/>).
+    /// HTTP errors and timeouts are thrown (<see cref="HttpRequestException"/>, <see cref="TaskCanceledException"/>),
+    /// passing HTTP errors only after the repetitions of <see cref="OllamaRetry"/>.
     /// </summary>
     public async Task<InvoiceAnalysis?> AnalyzeDocumentAsync(
         ClassificationInput input,
@@ -179,7 +192,8 @@ public sealed class ClassificationService : IInvoiceClassifier
 
         var json = JsonSerializer.Serialize(request);
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
-        using var response = await _httpClient.PostAsync(_endpoint, content, cancellationToken);
+        using var response = await OllamaRetry.SendAsync(
+            () => _httpClient.PostAsync(_endpoint, content, cancellationToken), _retryDelays, _progress, cancellationToken);
         response.EnsureSuccessStatusCode();
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
